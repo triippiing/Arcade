@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <!-- The model, wanted whatever the scene: fetched along with the script. Not preloaded: WebKit fetches that twice. -->
+    <script>globalThis.earlyParts = fetch('./parts.glb'); earlyParts.catch(() => {});</script>
+    <title>FCM5 Brick Build</title>
+    <script type="module" crossorigin src="./assets/index-BXeROfhY.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/tokens-B5VxdtEp.js">
+    <link rel="modulepreload" crossorigin href="./assets/glass-Nj1iwhgO.js">
+    <link rel="modulepreload" crossorigin href="./assets/three.core-LtRNI1B8.js">
+    <link rel="modulepreload" crossorigin href="./assets/hold-BR0ruKOr.js">
+    <link rel="modulepreload" crossorigin href="./assets/stage-CxYKlzmJ.js">
+    <link rel="modulepreload" crossorigin href="./assets/rules-dSZW1ZRt.js">
+    <link rel="modulepreload" crossorigin href="./assets/progress-tNXyNyoG.js">
+    <link rel="modulepreload" crossorigin href="./assets/en-C14Veitr.js">
+    <link rel="modulepreload" crossorigin href="./assets/doors-GpBYCxPy.js">
+    <link rel="modulepreload" crossorigin href="./assets/subject-BupXW1AL.js">
+    <link rel="modulepreload" crossorigin href="./assets/keys-BYkjITTY.js">
+    <link rel="modulepreload" crossorigin href="./assets/spin-B6P9gcZ4.js">
+    <link rel="stylesheet" crossorigin href="./assets/index-CfZAF3La.css">
+  </head>
+  <body>
+    <div id="stage"></div>
+    <h1 id="title" hidden>FCM5 <span>Brick Build</span></h1>
+    <div id="message"><span role="status">Loading…</span> <button type="button" hidden>Try again</button></div>
+  </body>
+</html>

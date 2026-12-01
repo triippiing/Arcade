@@ -1,1 +1,0 @@
-export{t as ICON_PX,n as pieceIcon}from"./icons-CMSqJSGD.js";

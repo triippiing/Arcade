@@ -1,0 +1,1 @@
+function e(...e){let t=document.querySelector(`.top-ctl.top-right`);t?.parentNode?t.before(...e):document.body.append(...e)}export{e as t};

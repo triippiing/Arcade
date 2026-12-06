@@ -2,3 +2,7 @@
 __pycache__/
 *.pyc
 .superpowers/
+
+# Claude Code working notes and plans (kept locally, not published)
+CLAUDE.md
+docs/superpowers/

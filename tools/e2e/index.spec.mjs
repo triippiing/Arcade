@@ -749,22 +749,43 @@ test('a tap near the stick or just off the START cap still works', async ({ page
   expect(errors).toEqual([]);
 });
 
+// Both taps land on the front cabinet's CRT as the ring shot shows it. The
+// second comes 120 ms in, when the dolly has barely moved, so without the
+// guard it would hit the screen and launch.
 test('a double-tap to step up does not launch', async ({ page }) => {
   const errors = await open(page);
   const games = trapGames(page);
-  const box = await page.locator('#scene').boundingBox();
-  const hit = await page.evaluate(({ x, y, w, h }) => {
-    for (let fy = 0.35; fy <= 0.8; fy += 0.05) {
-      if (window.__arcade.pickAt(x + w / 2, y + h * fy) === 0) return { x: x + w / 2, y: y + h * fy };
-    }
-    return null;
-  }, { x: box.x, y: box.y, w: box.width, h: box.height });
-  expect(hit).not.toBeNull();
-  await page.mouse.click(hit.x, hit.y);
+  await settle(page);
+  const p = await partPoint(page, 'screen');
+  expect(await page.evaluate(({ x, y }) => window.__arcade.pickAt(x, y), p)).toBe(0);
+  await page.mouse.click(p.x, p.y);
   await page.waitForTimeout(120);
-  await page.mouse.click(hit.x, hit.y);
+  await page.mouse.click(p.x, p.y);
   await page.waitForTimeout(1500);
   expect(games.urls).toEqual([]);
   expect(await isClose(page)).toBe(true);
+  // Settled, the screen does launch.
+  const q = await partPoint(page, 'screen');
+  expect(await page.evaluate(({ x, y }) => window.__arcade.pickControl(x, y), q)).toBe('play');
+  const want = new URL(`games/${await slugOf(page, 0)}/`, page.url()).href;
+  await page.mouse.click(q.x, q.y);
+  await page.waitForURL(want, { timeout: 5000 });
+  expect(errors).toEqual([]);
+});
+
+// The stick's pick column must not reach over the CRT's lower-left corner.
+test('the screen corner nearest the stick picks play', async ({ page }) => {
+  const errors = await open(page);
+  await stepUpAndSettle(page);
+  const c = await page.evaluate(() => {
+    const { camera, cabinets } = window.__arcade.debug;
+    const { screen, screenSize: { w, h } } = cabinets[0].userData;
+    const r = document.getElementById('scene').getBoundingClientRect();
+    camera.updateMatrixWorld();
+    screen.updateWorldMatrix(true, false);
+    const v = screen.localToWorld(screen.position.clone().set(-w / 2 * 0.84, -h / 2 * 0.84, 0.002)).project(camera);
+    return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height };
+  });
+  expect(await page.evaluate(({ x, y }) => window.__arcade.pickControl(x, y), c)).toBe('play');
   expect(errors).toEqual([]);
 });

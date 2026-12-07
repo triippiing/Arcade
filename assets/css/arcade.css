@@ -380,6 +380,17 @@ main,
 .shot-close #back { display: inline-flex; }
 .shot-close #stepup { display: none; }
 
+/* Landscape close shot: the screen runs to the stage's foot, so Back moves to
+   the top-left corner, over the cabinet's hood rather than the glass. */
+@media (min-width: 701px) {
+  .shot-close #back {
+    top: 1.25rem;
+    bottom: auto;
+    left: max(4%, 12px);
+    transform: none;
+  }
+}
+
 /* One button per game; the current one is wide and in its cabinet colour. */
 .dots {
   justify-content: center;
@@ -485,12 +496,16 @@ main,
 
 @media (max-width: 700px) {
   .stage {
-    /* Full bleed and portrait: keeps the scene aspect inside the range the
-       phone framing is tested for (about 0.46 to 0.75). */
+    /* Full bleed and portrait. Aim for 72% of the viewport height (at most
+       640px), clamped against the width so the scene's aspect (width /
+       height) stays within 0.48 to 0.88: inside 0.46 to 0.9, the portrait
+       range the phone framing is built and tested for, with room for
+       sub-pixel rounding. Short or wide windows grow taller than 72%
+       rather than leave that range. */
     width: auto;
     margin-inline: -1.25rem;
-    height: min(72vh, 640px);
-    height: min(72svh, 640px);
+    height: clamp(calc(100vw / 0.88), min(72vh, 640px), calc(100vw / 0.48));
+    height: clamp(calc(100vw / 0.88), min(72svh, 640px), calc(100vw / 0.48));
     min-height: 0;
     border-radius: 0;
   }
@@ -501,6 +516,11 @@ main,
     height: 44px;
     margin-top: -22px;
   }
+
+  /* In the close shot the screen fills the width and the arrows would sit on
+     the glass; keys and swipes still turn. */
+  .shot-close #prev,
+  .shot-close #next { display: none; }
 
   .info { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
 }

@@ -136,3 +136,12 @@ test('hitsScreen is true only on the front cabinet screen', async ({ page }) => 
   const front = await page.evaluate(() => window.clientOf(1));
   expect(await page.evaluate(({ x, y }) => window.scene.hitsScreen(x, y), front)).toBe(true);
 });
+
+test('landscape ring shot keeps the front cabinet large', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page, '?reduced=1');
+  await page.evaluate(() => { window.scene.resize(); window.scene.show({ step: 0, index: 0, shot: 'ring' }); });
+  await page.evaluate(() => window.frame());
+  expect(await page.evaluate(() => window.cabinetHeightFrac(0))).toBeGreaterThanOrEqual(0.45);
+  expect(offCentre(await page.evaluate(() => window.project(0)))).toBeLessThanOrEqual(0.05);
+});

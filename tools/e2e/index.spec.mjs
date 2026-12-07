@@ -260,3 +260,64 @@ test('no console errors', async ({ page }) => {
   await page.waitForTimeout(1000);
   expect(errors).toEqual([]);
 });
+
+// The front cabinet's screen (CRT glass) as a client-space rect.
+const frontScreenRect = (page) => page.evaluate(() => {
+  const { camera, cabinets } = window.__arcade.debug;
+  const cab = cabinets[window.__arcade.state.index];
+  const { screen, screenSize: { w, h } } = cab.userData;
+  const r = document.getElementById('scene').getBoundingClientRect();
+  camera.updateMatrixWorld();
+  screen.updateWorldMatrix(true, false);
+  const pts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => {
+    const v = screen.position.clone().set(sx * w / 2, sy * h / 2, 0).applyMatrix4(screen.matrixWorld).project(camera);
+    return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height };
+  });
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
+});
+
+test('close shot: no visible control sits on the screen', async ({ page }) => {
+  const errors = await open(page);
+  await page.click('#stepup');
+  await page.waitForTimeout(1200);
+  const s = await frontScreenRect(page);
+  for (const id of ['#prev', '#next', '#back', '#stepup']) {
+    const el = page.locator(id);
+    if (!(await el.isVisible())) continue;
+    const b = await el.boundingBox();
+    const overlaps = b.x < s.right && b.x + b.width > s.left && b.y < s.bottom && b.y + b.height > s.top;
+    expect(overlaps, `${id} overlaps the screen`).toBe(false);
+  }
+  expect(errors).toEqual([]);
+});
+
+for (const [width, height] of [[390, 844], [390, 520], [680, 900]]) {
+  test(`stage aspect stays in the portrait range at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const errors = await open(page);
+    const box = await page.locator('#scene').boundingBox();
+    const aspect = box.width / box.height;
+    expect(aspect).toBeGreaterThanOrEqual(0.46);
+    expect(aspect).toBeLessThanOrEqual(0.9);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('landscape ring shot: the front cabinet is the subject', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const errors = await open(page);
+  await page.waitForTimeout(500);
+  const frac = await page.evaluate(() => {
+    const { camera, cabinets } = window.__arcade.debug;
+    const cab = cabinets[0];
+    camera.updateMatrixWorld();
+    cab.updateWorldMatrix(true, false);
+    const y = (h) => cab.position.clone().set(0, h, 0).applyMatrix4(cab.matrixWorld).project(camera).y;
+    return (y(1.8) - y(0)) / 2;
+  });
+  const box = await page.locator('#scene').boundingBox();
+  expect(box.width / box.height).toBeGreaterThan(1);
+  expect(frac).toBeGreaterThanOrEqual(0.45);
+  expect(errors).toEqual([]);
+});

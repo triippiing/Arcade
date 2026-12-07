@@ -17,6 +17,9 @@ const CLOSE_FILL = 0.8;
 const MARQUEE_REVEAL = 0.015; // metres of marquee shown above the screen in the close shot
 const CLOSE_PITCH = 0.3;      // radians: landscape close shot looks slightly up at the screen
 const FRONT_MIN = 0.36;       // portrait ring shot: front cabinet's share of the height
+const FRONT_MIN_WIDE = 0.48;  // landscape ring shot: the same, wider frame
+const RING_TARGET_Y = 1.6;    // landscape ring shot aims here on the front column
+const RING_TILT = 0.12;       // landscape ring shot elevation (radians)
 
 const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -219,12 +222,16 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     return tex;
   }));
   const colors = games.map((g) => toColor(g.cabinet));
+  // The marquee is seen at a steep angle from the ring shot: full anisotropy keeps its words sharp.
+  const anisotropy = renderer.capabilities.getMaxAnisotropy();
   const cabinets = games.map((g, i) => {
     const cab = buildCabinet({ color: g.cabinet, marquee: g.marquee, cover: covers[i], monogram: g.monogram, reducedMotion });
     const a = (i * 2 * Math.PI) / count;
     cab.position.set(radius * Math.sin(a), 0, radius * Math.cos(a));
     cab.rotation.y = a;
     cab.userData.gameIndex = i;
+    const marqueeMap = cab.userData.marquee.material.map;
+    if (marqueeMap) { marqueeMap.anisotropy = anisotropy; marqueeMap.needsUpdate = true; }
     cab.traverse((o) => {
       if (!o.isMesh) return;
       const glow = o === cab.userData.screen || o.material?.blending === THREE.AdditiveBlending;
@@ -253,14 +260,14 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
   };
 
   // Ring shot: back and a little above, pulled back until the whole ring and
-  // the lamp fit the frame at this aspect. Portrait is bound by width, so
-  // there the pull-back is capped to keep the front cabinet at FRONT_MIN of
-  // the height (outer cabinets crop at the edges), centred on the front
-  // column from floor to lamp.
+  // the lamp fit the frame at this aspect, then capped so the lit front
+  // cabinet stays the subject: at least FRONT_MIN (portrait) or FRONT_MIN_WIDE
+  // (landscape) of the height. Outer cabinets crop at the edges. The shot is
+  // centred on the front column from floor to lamp.
   function ringPose(aspect) {
     const portrait = aspect < 1;
-    const target = portrait ? new THREE.Vector3(0, 1.75, radius) : new THREE.Vector3(0, 1.45, radius * 0.25);
-    const tilt = portrait ? 0.08 : 0.15;   // portrait stays below the lamp, seeing into the shade
+    const target = portrait ? new THREE.Vector3(0, 1.75, radius) : new THREE.Vector3(0, RING_TARGET_Y, radius);
+    const tilt = portrait ? 0.08 : RING_TILT;   // stays below the lamp, seeing into the shade
     const dir = new THREE.Vector3(0, Math.sin(tilt), Math.cos(tilt));
     probe.aspect = aspect;
     probe.updateProjectionMatrix();
@@ -277,14 +284,13 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
         return Math.abs(v.x) <= 0.96 && Math.abs(v.y) <= 0.94 && v.z < 1;
       });
     }, 2, 60);
-    if (portrait) {
-      const foot = new THREE.Vector3(0, 0, radius), top = new THREE.Vector3(0, CABINET.height, radius);
-      const small = (dd) => {
-        const cam = place(target, dir, dd);
-        return (top.clone().project(cam).y - foot.clone().project(cam).y) / 2 < FRONT_MIN;
-      };
-      d = Math.min(d, search(small, 1, 60));
-    }
+    const foot = new THREE.Vector3(0, 0, radius), top = new THREE.Vector3(0, CABINET.height, radius);
+    const min = portrait ? FRONT_MIN : FRONT_MIN_WIDE;
+    const small = (dd) => {
+      const cam = place(target, dir, dd);
+      return (top.clone().project(cam).y - foot.clone().project(cam).y) / 2 < min;
+    };
+    d = Math.min(d, search(small, 1, 60));
     return { pos: target.clone().addScaledVector(dir, d), target };
   }
 

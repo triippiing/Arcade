@@ -224,6 +224,7 @@ async function boot() {
       return alive ? scene.pickAt(r.left + r.width / 2, r.top + r.height / 2) : null;
     },
     pickAt: (x, y) => (alive ? scene.pickAt(x, y) : null),
+    debug: scene.debug,   // test-only: camera, ring, cabinets
   });
 }
 

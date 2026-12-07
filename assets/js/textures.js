@@ -92,10 +92,11 @@ export function drawMarquee(text, color) {
   ctx.textBaseline = 'middle';
   const lineH = size * 1.08;
   const top = H / 2 - ((lines.length - 1) * lineH) / 2 + size * 0.04;
-  let maxLineWidth = 0;
+  let maxLineWidth = 0, naturalWidth = 0;
   lines.forEach((line, i) => {
     const measured = ctx.measureText(line).width;
     const squeeze = Math.min(1, MAX_W / measured); // last resort at MIN size
+    naturalWidth = Math.max(naturalWidth, measured);
     maxLineWidth = Math.max(maxLineWidth, measured * squeeze);
     ctx.save();
     ctx.translate(W / 2, top + i * lineH);
@@ -108,7 +109,9 @@ export function drawMarquee(text, color) {
     ctx.fillText(line, 0, 0);
     ctx.restore();
   });
-  return finish(el, 'marquee', { fitSize: size, lines, maxLineWidth });
+  return finish(el, 'marquee', {
+    fitSize: size, lines, maxLineWidth, naturalWidth, squeezed: naturalWidth > MAX_W,
+  });
 }
 
 // Screen content for a game without a cover: its monogram glowing on a dark

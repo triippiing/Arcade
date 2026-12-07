@@ -45,8 +45,11 @@ test('long marquee fits', async ({ page }) => {
   const fit = await page.evaluate(() =>
     window.fitMarquee('IBM ServiceExpress SGC Game: Halloween Edition', '#f26b1d'));
   expect([fit.width, fit.height]).toEqual([1024, 256]);
+  // Fits by font size alone: two lines, no horizontal squeeze.
+  expect(fit.lines.length).toBe(2);
   expect(fit.fitSize).toBeGreaterThanOrEqual(40);
-  expect(fit.lines.length).toBeLessThanOrEqual(2);
+  expect(fit.squeezed).toBe(false);
+  expect(fit.naturalWidth).toBeLessThanOrEqual(960);
   expect(fit.maxLineWidth).toBeLessThanOrEqual(960);
   // 3-digit hex is tolerated too.
   const short = await page.evaluate(() => window.fitMarquee('SGC Game', '#abc'));

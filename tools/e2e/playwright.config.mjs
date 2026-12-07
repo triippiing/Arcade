@@ -24,9 +24,12 @@ export default defineConfig({
   // specs that need the 3D scene. cabinet.spec.mjs (a model test page) runs on
   // desktop only.
   projects: [
-    { name: 'desktop', use: desktop, testIgnore: 'fallback.spec.mjs' },
-    { name: 'phone', use: phone, testIgnore: ['fallback.spec.mjs', 'vendor.spec.mjs', 'cabinet.spec.mjs'] },
+    { name: 'desktop', use: desktop, testIgnore: ['fallback.spec.mjs', 'capture.spec.mjs'] },
+    { name: 'phone', use: phone, testIgnore: ['fallback.spec.mjs', 'vendor.spec.mjs', 'cabinet.spec.mjs', 'capture.spec.mjs'] },
     { name: 'no-webgl', use: { ...desktop, ...noWebgl }, testMatch: 'fallback.spec.mjs' },
     { name: 'phone-no-webgl', use: { ...phone, ...noWebgl }, testMatch: 'fallback.spec.mjs' },
+    // Review stills and the IBM previs clip. Left out of the default run:
+    // CAPTURE=1 npx playwright test --project=capture
+    ...(process.env.CAPTURE ? [{ name: 'capture', use: desktop, testMatch: 'capture.spec.mjs' }] : []),
   ],
 });

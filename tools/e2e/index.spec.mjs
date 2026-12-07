@@ -366,6 +366,9 @@ const closeFrame = (page) => page.evaluate(() => {
     sides: [-1, 1].flatMap((sx) => [[0.2, 1.02], [0.07, 1.44], [0.2, 1.74], [0.18, 1.8]]
       .map(([z, y]) => px(cab.localToWorld(V(sx * 0.3425, y, z))))),
     controls: controls.map((c) => px(c.localToWorld(V(0, 0, 0)))),
+    // The control panel's front: top front edge and the bottom of its face.
+    panel: [-1, 1].flatMap((sx) => [[0.40, 0.93], [0.40, 0.86]]
+      .map(([z, y]) => px(cab.localToWorld(V(sx * 0.3425, y, z))))),
     pitch: Math.asin(dir.y),
   };
 });
@@ -397,6 +400,7 @@ for (const project of ['desktop', 'phone']) {
       for (const p of f.marqueeTop) expect(inCanvas(p), 'marquee top edge').toBe(true);
       for (const p of f.sides) expect(inCanvas(p), 'cabinet side edge').toBe(true);
       for (const p of f.controls) expect(inCanvas(p), 'joystick or button').toBe(true);
+      for (const p of f.panel) expect(inCanvas(p), 'control panel front').toBe(true);
       // The CRT is still the focus.
       expect((f.glass.right - f.glass.left) / width).toBeGreaterThanOrEqual(width < height ? 0.55 : width / height > 2 ? 0.16 : 0.2);
       expect(errors).toEqual([]);
@@ -899,4 +903,58 @@ test('a hover does not steer a later key press', async ({ page }) => {
   await page.keyboard.press('Enter');
   await expect.poll(() => page.evaluate(() => window.__arcade.debug.cabinets[0].userData.controls.start.position.z)).toBeLessThan(rest);
   expect(await page.evaluate(() => window.__arcade.debug.cabinets[0].userData.coinBoost ?? 0)).toBe(0);
+});
+
+// The ring fills a phone's screen: the front cabinet's foot (or the lit
+// floor under it) reaches the lower 30% of the canvas, so no dead band.
+test('phone ring shot has no dead band at the foot', async ({ page }) => {
+  test.skip(test.info().project.name !== 'phone', 'phone portrait');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const errors = await open(page);
+  await settle(page);
+  const foot = await page.evaluate(() => {
+    const { camera, cabinets } = window.__arcade.debug;
+    const cab = cabinets[0];
+    camera.updateMatrixWorld();
+    cab.updateWorldMatrix(true, false);
+    const r = document.getElementById('scene').getBoundingClientRect();
+    const v = cab.localToWorld(cab.position.clone().set(0, 0, 0.3)).project(camera);
+    return { y: r.top + (1 - v.y) / 2 * r.height, h: r.height };
+  });
+  expect(foot.y).toBeGreaterThanOrEqual(foot.h * 0.7);
+  expect(foot.y).toBeLessThanOrEqual(foot.h);
+  expect(errors).toEqual([]);
+});
+
+// A focused game link follows the ring: turn with the arrows and focus (and
+// the chip, and Enter) moves to the new front game's link.
+test('turning moves focus to the new front game', async ({ page }) => {
+  const errors = await open(page);
+  const games = trapGames(page);
+  await page.evaluate(() => document.activeElement?.blur());
+  await tabTo(page, 'game:mini-golf');
+  expect(await page.evaluate(() => window.__arcade.state.index)).toBe(1);
+  await page.keyboard.press('ArrowRight');
+  expect(await page.evaluate(() => window.__arcade.state.index)).toBe(2);
+  expect((await focusChip(page)).id).toBe('game:safeguarded-copy-halloween');
+  const want = new URL('games/safeguarded-copy-halloween/', page.url()).href;
+  await page.keyboard.press('Enter');
+  await page.waitForURL(want, { timeout: 5000 });
+  expect(games.urls).toEqual([want]);
+  expect(errors).toEqual([]);
+});
+
+// Tab runs left to right across the cabinet in the close shot.
+test('close-shot tab order runs left to right', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('Enter');
+  await settle(page);
+  await page.evaluate(() => document.activeElement?.blur());
+  const order = [];
+  for (let k = 0; k < 4; k++) {
+    await page.keyboard.press('Tab');
+    order.push((await focusChip(page)).id);
+  }
+  expect(order).toEqual(['prev', 'next', 'info-play', 'back']);
 });

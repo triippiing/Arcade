@@ -14,7 +14,6 @@ const $ = (id) => document.getElementById(id);
 const DRAG_PX = 40;   // horizontal travel that counts as a swipe
 const TAP_PX = 10;    // more travel than this is not a tap
 const LAUNCH_MS = 160; // a launch waits this long, so the press shows first
-const PORTRAIT_FOOT = 0.26; // share of a portrait canvas kept below the framed shots
 
 window.__arcade = { ready: false, state: null, lastAction: null, frontIndex: () => null, pickAt: () => null };
 
@@ -74,14 +73,7 @@ async function boot() {
   const on = (target, type, fn, opts = {}) => target.addEventListener(type, fn, { ...opts, signal: controller.signal });
   let state = initialState(games.length);
   let alive = true;
-  const observer = new ResizeObserver(() => { if (alive) layout(); });
-  // Portrait screens have height to spare: the shots are framed a little
-  // above the canvas's foot, so the close shot keeps the coin door (a play
-  // control too) in view under the control panel. Landscape uses it all.
-  function layout() {
-    scene.setReserve(stage.clientWidth < stage.clientHeight ? PORTRAIT_FOOT : 0);
-    scene.resize();
-  }
+  const observer = new ResizeObserver(() => { if (alive) scene.resize(); });
 
   function shutdown(reason) {
     if (!alive) return;
@@ -149,6 +141,10 @@ async function boot() {
       if (focused === els.stepup && close) els.play.focus();
       if (focused === els.back && !close) els.stepup.focus();
     }
+    // A focused game in the list follows the turn, so its chip and Enter
+    // are the front game's.
+    const link = gameLinks.indexOf(document.activeElement);
+    if (link >= 0 && link !== state.index) gameLinks[state.index]?.focus();
     if (hoverAt && !hoverFrame) hoverFrame = requestAnimationFrame(updateCursor);
   }
 
@@ -305,7 +301,7 @@ async function boot() {
   root.classList.add('has-3d');
   root.classList.remove('loading-3d');
   loading.hidden = true;
-  layout();
+  scene.resize();
   apply(state);
   Object.assign(window.__arcade, {
     ready: true,

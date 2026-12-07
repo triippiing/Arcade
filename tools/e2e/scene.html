@@ -17,8 +17,7 @@
 <canvas id="scene"></canvas>
 <script type="module">
 // Test page for Task 5: the whole scene with five fixture games and their
-// real covers. ?reduced=1 boots it with reduced motion; ?reserve=0.2 frames
-// the shots above a strip covering the canvas's bottom 20%, as the page does.
+// real covers. ?reduced=1 boots it with reduced motion.
 import * as THREE from 'three';
 import { createArcadeScene } from '../../assets/js/scene.js';
 import { SCREEN_PAGE, drawHowToScreens } from '../../assets/js/textures.js';
@@ -133,6 +132,12 @@ window.closeFrame = (i) => {
     sides: [-1, 1].flatMap((sx) => [[0.2, 1.02], [0.07, 1.44], [0.2, 1.74], [0.18, 1.8]]
       .map(([z, y]) => px(cab.localToWorld(new THREE.Vector3(sx * x, y, z))))),
     controls: framePoints.map((c) => px(c.localToWorld(new THREE.Vector3()))),
+    // The control panel's front: top front edge and the bottom of its face.
+    panel: [-1, 1].flatMap((sx) => [[0.40, 0.93], [0.40, 0.86]]
+      .map(([z, y]) => px(cab.localToWorld(new THREE.Vector3(sx * x, y, z))))),
+    // The two lit coin slots' outer corners (coin group space).
+    coin: [[-0.072, 0.018], [0.072, 0.018], [-0.072, 0.082], [0.072, 0.082]].map(([x, y]) =>
+      px(cab.userData.controls.coin.localToWorld(new THREE.Vector3(x, y, 0)))),
     w: canvas.clientWidth, h: canvas.clientHeight,
   };
 };
@@ -280,8 +285,6 @@ window.scene = await createArcadeScene(canvas, games, {
   reducedMotion,
   onProgress: (loaded, total) => window.progress.push([loaded, total]),
 });
-const reserve = Number(new URLSearchParams(location.search).get('reserve') || 0);
-if (reserve) { window.scene.setReserve(reserve); window.scene.resize(); }
 window.ready = true;
 </script>
 </body>

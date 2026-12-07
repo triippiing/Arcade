@@ -33,6 +33,10 @@ const LAMP_TOP_Y_MAX = 0.94;  // landscape ring shot: and the whole shade, its c
 // cabinet's profile: the screen's foot and top, the hood's foot, its top
 // front corner (over the marquee's top edge) and the top's front corner.
 const CLOSE_FRAME = [[0.2, 1.02], [0.07, 1.44], [0.17, 1.5], [0.2, 1.74], [0.18, 1.8]];
+// The control panel's front: its top front edge and the bottom of its front
+// face (cabinet profile [z, y], at both side edges), so the close shot holds
+// the whole panel, not just the caps.
+export const CLOSE_PANEL = [[0.40, 0.93], [0.40, 0.86]];
 
 const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -343,7 +347,7 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
   // (landscape) of the height. Outer cabinets crop at the edges. Landscape
   // never comes closer than the distance that keeps the whole lamp shade and
   // the front cabinet's foot in frame, so the one fixture overhead stays in
-  // the shot. All of it is framed above the page's strip (see reserve).
+  // the shot.
   const LAMP_RIM = 0.28;   // shade radius at its mouth (lampFixture profile)
   const rimPoints = Array.from({ length: 16 }, (_, k) => {
     const a = (k / 16) * 2 * Math.PI;
@@ -389,8 +393,9 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
   // Close shot: standing at the front cabinet, eyes level with the screen
   // (the camera looks down by CLOSE_TILT only), pulled back just far enough
   // that the whole lit marquee at the top, the joystick and buttons at the
-  // bottom and both side edges frame the screen, with a small margin. All of
-  // it sits in the part of the canvas above the page's strip (see reserve).
+  // bottom (the whole panel front) and both side edges frame the screen, with
+  // a small margin. On a portrait screen, which has height to spare, the coin
+  // door's slots are framed too: the coin slot is a play control.
   function closePose(aspect) {
     const ref = cabinets[0], u = ref.userData;
     ref.updateWorldMatrix(true, true);
@@ -404,6 +409,16 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     for (const sx of [-1, 1]) {
       for (const [z, y] of CLOSE_FRAME) frame.push(new THREE.Vector3(sx * x, y, z + radius));
       frame.push(atFront(u.marquee, sx * mq.width / 2, mq.height / 2));
+    }
+    for (const sx of [-1, 1]) {
+      // No margin here: the panel's front corners sit nearest the camera, so
+      // in portrait they set the width (the CRT keeps over half of it).
+      for (const [z, y] of CLOSE_PANEL) frame.push(new THREE.Vector3(sx * (x - m), y, z + radius));
+    }
+    if (aspect < 1) {
+      // The two lit slots (coin group space: 0.055 either side, 0.018 to
+      // 0.082 up), tight, so the CRT keeps its share of the width.
+      for (const [x0, y0] of [[-0.072, 0.018], [0.072, 0.018], [-0.072, 0.082], [0.072, 0.082]]) frame.push(atFront(u.controls.coin, x0, y0));
     }
     const [hz, hy] = CLOSE_FRAME.at(-1);
     frame.push(new THREE.Vector3(0, hy + m, hz + radius));
@@ -451,10 +466,8 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
   const turnAnim = { target: 0, x0: 0, v0: 0, t0: 0, angle: 0, vel: 0 };
   const camAnim = { shot: 'ring', from: null, t0: -Infinity, blend: 0, blendFrom: 0 };
 
-  // Poses depend only on the shot and the aspect of the framed area, so the
-  // cache is keyed on those: camera.aspect is that area's aspect (width over
-  // the height above the strip, see resize), so a change in the strip's
-  // reserve changes the key too. Cached because the ring fit is a search.
+  // Poses depend only on the shot and the canvas's aspect, so the cache is
+  // keyed on those. Cached because the ring fit is a search.
   const poses = new Map();
   const poseFor = (shot) => {
     const key = `${shot}:${camera.aspect.toFixed(4)}`;
@@ -465,21 +478,13 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     return poses.get(key);
   };
 
-  // The page lays a strip over the canvas's foot (a share of its height).
-  // Shots are framed for the part above it; the view offset extends the
-  // projection down over the strip, so the floor runs on underneath.
-  let reserve = 0;
+  // Shots fill the whole canvas: the page lays nothing over it.
   function resize() {
     const width = canvas.clientWidth || 1, height = canvas.clientHeight || 1;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height, false);
-    if (reserve > 0) {
-      camera.setViewOffset(width, height * (1 - reserve), 0, 0, width, height);
-    } else {
-      camera.clearViewOffset();
-      camera.aspect = width / height;
-      camera.updateProjectionMatrix();
-    }
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
     if (performance.now() - camAnim.t0 >= CAMERA_MS) {
       const p = poseFor(camAnim.shot);
       view.pos.copy(p.pos);
@@ -768,8 +773,6 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     // Feedback for an action on the front cabinet: START (or the coin slot,
     // if that was picked) goes in and lights, BACK likewise, the stick tilts.
     press,
-    // Share of the canvas height (0 to 0.6) covered by the page's strip; call resize() after.
-    setReserve(r) { reserve = Math.min(0.6, Math.max(0, Number(r) || 0)); },
     pickAt(clientX, clientY) {
       if (!aim(clientX, clientY)) return null;
       const hit = raycaster.intersectObjects(cabinets, true)[0];

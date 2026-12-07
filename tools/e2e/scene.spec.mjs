@@ -49,12 +49,16 @@ async function closeShot(page, query = '?reduced=1') {
 }
 
 function expectFramed({ r, f, pitch }, bottom = r.h) {
+  const portrait = f.w < f.h;
   expect(Math.abs(pitch)).toBeLessThanOrEqual(0.12);
   expect(r.minX).toBeGreaterThanOrEqual(0);
   expect(r.minY).toBeGreaterThanOrEqual(0);
   expect(r.maxX).toBeLessThanOrEqual(r.w);
   expect(r.maxY).toBeLessThanOrEqual(bottom);
-  for (const [name, pts] of [['marquee top', f.marqueeTop], ['side edge', f.sides], ['control', f.controls]]) {
+  const parts = [['marquee top', f.marqueeTop], ['side edge', f.sides], ['control', f.controls], ['panel front', f.panel]];
+  // Portrait: the coin slots (a play control) are in the close shot too.
+  if (portrait) parts.push(['coin slot', f.coin]);
+  for (const [name, pts] of parts) {
     for (const p of pts) expect(inside(p, f.w, bottom), `${name} at ${p.x.toFixed(0)},${p.y.toFixed(0)}`).toBe(true);
   }
   for (const p of f.marqueeTop) expect(p.y).toBeLessThan(r.minY);
@@ -80,12 +84,13 @@ test('close shot frames the cabinet head at eye level', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-// Reserves as the page measures its strip at these sizes (main.js relayout).
-for (const [w, h, reserve] of [[1280, 800, 0.15], [1920, 1080, 0.12], [390, 844, 0.25], [360, 740, 0.31], [667, 375, 0.23], [844, 390, 0.22]]) {
-  test(`close shot clears a bottom strip at ${w}x${h}`, async ({ page }) => {
+// The page's sizes: the whole cabinet head and control panel (and, portrait,
+// the coin slots) in the full canvas.
+for (const [w, h] of [[1280, 800], [1440, 900], [1920, 1080], [390, 844], [360, 740], [667, 375], [844, 390]]) {
+  test(`close shot frames the head and panel at ${w}x${h}`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h });
-    const shot = await closeShot(page, `?reduced=1&reserve=${reserve}`);
-    expectFramed(shot, h * (1 - reserve));
+    const shot = await closeShot(page);
+    expectFramed(shot);
     const { r } = shot;
     // Height binds in landscape, so the glass's share of the width falls as
     // the screen widens: over 2:1 (a phone on its side) it is about 17%.
@@ -183,12 +188,12 @@ test('landscape ring shot keeps the front cabinet large', async ({ page }) => {
 });
 
 // Spec: the carousel shot has the whole ring and lamp in frame, one visible
-// fixture overhead. Landscape keeps the whole shade in the canvas; with a
-// strip at the foot, the shade and the front cabinet's foot clear it.
-for (const [w, h, reserve] of [[1280, 720, 0], [960, 520, 0], [1440, 560, 0], [1440, 900, 0.15], [1920, 1080, 0.12]]) {
-  test(`landscape ring shot shows the lamp fixture at ${w}x${h}${reserve ? ' over a strip' : ''}`, async ({ page }) => {
+// fixture overhead. Landscape keeps the whole shade and the front cabinet's
+// foot in the canvas.
+for (const [w, h] of [[1280, 720], [960, 520], [1440, 560], [1440, 900], [1920, 1080]]) {
+  test(`landscape ring shot shows the lamp fixture at ${w}x${h}`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h });
-    await open(page, `?reduced=1${reserve ? `&reserve=${reserve}` : ''}`);
+    await open(page, '?reduced=1');
     await page.evaluate(() => { window.scene.resize(); window.scene.show({ step: 0, index: 0, shot: 'ring' }); });
     await page.evaluate(() => window.frame());
     const rim = await page.evaluate(() => window.lampRim());
@@ -211,7 +216,7 @@ for (const [w, h, reserve] of [[1280, 720, 0], [960, 520, 0], [1440, 560, 0], [1
       const v = cabinets[0].localToWorld(cabinets[0].position.clone().set(0, 0, 0.3)).project(camera);
       return (1 - v.y) / 2 * document.getElementById('scene').clientHeight;
     });
-    expect(foot).toBeLessThanOrEqual(h * (1 - reserve));
+    expect(foot).toBeLessThanOrEqual(h);
     expect(await page.evaluate(() => window.cabinetHeightFrac(0))).toBeGreaterThanOrEqual(0.3);
   });
 }

@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cabinet test page</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bungee&family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  html, body { margin: 0; background: #141113; }
+  canvas { display: block; }
+</style>
+<script type="importmap">{"imports":{"three":"../../assets/vendor/three/three.module.min.js"}}</script>
+</head>
+<body>
+<script type="module">
+// Test page for Task 4: one cabinet under a temporary spotlight. The real
+// lighting rig is Task 5's; these lights live in this page only.
+import * as THREE from 'three';
+import { CABINET, buildCabinet } from '../../assets/js/cabinet.js';
+import { drawMarquee, drawMonogram, loadCover } from '../../assets/js/textures.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#141113');
+scene.add(new THREE.AmbientLight('#fff4e8', 0.25));
+scene.add(new THREE.HemisphereLight('#ffe9d2', '#140f0f', 0.35));
+const spot = new THREE.SpotLight('#fff1dd', 60, 9, 0.55, 0.5, 1.6);
+spot.position.set(0.6, 3.6, 1.9);
+spot.target.position.set(0, 0.9, 0);
+spot.castShadow = true;
+spot.shadow.mapSize.set(1024, 1024);
+spot.shadow.bias = -0.0004;
+spot.shadow.normalBias = 0.02;
+scene.add(spot, spot.target);
+const floor = new THREE.Mesh(
+  new THREE.PlaneGeometry(12, 12),
+  new THREE.MeshStandardMaterial({ color: '#1d1819', roughness: 0.55, metalness: 0.1 }),
+);
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+scene.add(floor);
+
+const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.05, 50);
+let cabinet = null;
+
+function setView(name) {
+  const u = cabinet.userData;
+  if (name === 'screen') {
+    const c = u.screenCenter.clone();
+    cabinet.localToWorld(c);
+    const normal = u.screen.getWorldDirection(new THREE.Vector3());
+    camera.position.copy(c).addScaledVector(normal, 0.95).add(new THREE.Vector3(0, 0.06, 0));
+    camera.lookAt(c.clone().add(new THREE.Vector3(0, 0.04, 0)));
+  } else {
+    camera.position.set(2.5, 1.75, 3.3);
+    camera.lookAt(0, 0.95, 0);
+  }
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+}
+
+window.CABINET = CABINET;
+
+window.build = async ({ color = '#0f62fe', marquee = 'FCM5 Brick Build', coverUrl = null,
+  monogram = 'FB', reducedMotion = true } = {}) => {
+  await document.fonts.load('40px Bungee');
+  if (cabinet) scene.remove(cabinet);
+  const cover = coverUrl ? await loadCover(coverUrl) : null;
+  cabinet = buildCabinet({ color, marquee, cover, monogram, reducedMotion });
+  scene.add(cabinet);
+  cabinet.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(cabinet);
+  const size = box.getSize(new THREE.Vector3());
+  const u = cabinet.userData;
+  const uMap = u.screen?.material?.uniforms?.uMap?.value;
+  return {
+    screenIsMesh: !!u.screen?.isMesh,
+    marqueeIsMesh: !!u.marquee?.isMesh,
+    size: { x: size.x, y: size.y, z: size.z },
+    minY: box.min.y,
+    uMapIsCanvasTexture: !!uMap?.isCanvasTexture,
+    uMapKind: uMap?.userData?.kind ?? null,
+    uMapSize: uMap?.image ? [uMap.image.width, uMap.image.height] : null,
+    uMapIsCover: !!cover && uMap === cover,
+    screenSize: u.screenSize,
+    uPower: u.screen?.material?.uniforms?.uPower?.value,
+  };
+};
+
+window.fitMarquee = async (text, color) => {
+  await document.fonts.load('40px Bungee');
+  const tex = drawMarquee(text, color);
+  return { ...tex.userData, width: tex.image.width, height: tex.image.height };
+};
+
+window.monogramSize = (m, color) => {
+  const tex = drawMonogram(m, color);
+  return [tex.image.width, tex.image.height];
+};
+
+window.setPower = (p) => {
+  cabinet.userData.setPower(p);
+  return cabinet.userData.screen.material.uniforms.uPower.value;
+};
+
+window.renderView = (name = 'three-quarter', t = 1.2) => {
+  setView(name);
+  cabinet.userData.screen.material.uniforms.uFocus.value = name === 'screen' ? 1 : 0;
+  cabinet.userData.tick(t);
+  renderer.render(scene, camera);
+  const gl = renderer.getContext();
+  return gl.getError();
+};
+
+window.ready = true;
+</script>
+</body>
+</html>

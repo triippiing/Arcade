@@ -21,10 +21,11 @@ export default defineConfig({
     reuseExistingServer: !process.env.CI,
   },
   // fallback.spec.mjs runs only where WebGL is off; desktop and phone are for
-  // specs that need the 3D scene.
+  // specs that need the 3D scene. cabinet.spec.mjs (a model test page) runs on
+  // desktop only.
   projects: [
     { name: 'desktop', use: desktop, testIgnore: 'fallback.spec.mjs' },
-    { name: 'phone', use: phone, testIgnore: ['fallback.spec.mjs', 'vendor.spec.mjs'] },
+    { name: 'phone', use: phone, testIgnore: ['fallback.spec.mjs', 'vendor.spec.mjs', 'cabinet.spec.mjs'] },
     { name: 'no-webgl', use: { ...desktop, ...noWebgl }, testMatch: 'fallback.spec.mjs' },
     { name: 'phone-no-webgl', use: { ...phone, ...noWebgl }, testMatch: 'fallback.spec.mjs' },
   ],

@@ -14,7 +14,9 @@ const FOV = 36;
 const TURN = { omega: 8.6, zeta: 0.72 };   // ring spring: ~0.7 s, ~4% overshoot
 const CAMERA_MS = 800;
 const CLOSE_FILL = 0.8;
-const EYE_LIFT = 0.04;        // camera a touch above the screen centre
+const MARQUEE_REVEAL = 0.015; // metres of marquee shown above the screen in the close shot
+const CLOSE_PITCH = 0.3;      // radians: landscape close shot looks slightly up at the screen
+const FRONT_MIN = 0.36;       // portrait ring shot: front cabinet's share of the height
 
 const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -237,55 +239,92 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
 
   const camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 60);
 
+  // Smallest distance in [lo, hi] at which ok(d) holds (ok must be monotone).
+  function search(ok, lo, hi) {
+    for (let k = 0; k < 30; k++) { const mid = (lo + hi) / 2; if (ok(mid)) hi = mid; else lo = mid; }
+    return hi;
+  }
+  const probe = new THREE.PerspectiveCamera(FOV, 1, 0.05, 60);
+  const place = (target, dir, d) => {
+    probe.position.copy(target).addScaledVector(dir, d);
+    probe.lookAt(target);
+    probe.updateMatrixWorld();
+    return probe;
+  };
+
   // Ring shot: back and a little above, pulled back until the whole ring and
-  // the lamp fit the frame at this aspect.
+  // the lamp fit the frame at this aspect. Portrait is bound by width, so
+  // there the pull-back is capped to keep the front cabinet at FRONT_MIN of
+  // the height (outer cabinets crop at the edges), centred on the front
+  // column from floor to lamp.
   function ringPose(aspect) {
-    const target = new THREE.Vector3(0, 1.45, radius * 0.25);
-    // Portrait is bound by width and pulls far back: keep the camera low
-    // there so it stays below the lamp and sees into the lit shade.
-    const tilt = aspect >= 1 ? 0.15 : 0.05;
+    const portrait = aspect < 1;
+    const target = portrait ? new THREE.Vector3(0, 1.75, radius) : new THREE.Vector3(0, 1.45, radius * 0.25);
+    const tilt = portrait ? 0.08 : 0.15;   // portrait stays below the lamp, seeing into the shade
     const dir = new THREE.Vector3(0, Math.sin(tilt), Math.cos(tilt));
+    probe.aspect = aspect;
+    probe.updateProjectionMatrix();
     const pts = [new THREE.Vector3(0, LAMP_Y + 0.45, lampPos.z)];
     const r = radius + CABINET.width / 2 + 0.05;
     for (let k = 0; k < 24; k++) {
       const a = (k / 24) * 2 * Math.PI;
       for (const y of [0, CABINET.height]) pts.push(new THREE.Vector3(r * Math.sin(a), y, r * Math.cos(a)));
     }
-    const cam = new THREE.PerspectiveCamera(FOV, aspect, 0.05, 60);
-    const fits = (d) => {
-      cam.position.copy(target).addScaledVector(dir, d);
-      cam.lookAt(target);
-      cam.updateMatrixWorld();
+    let d = search((dd) => {
+      const cam = place(target, dir, dd);
       return pts.every((p) => {
         const v = p.clone().project(cam);
         return Math.abs(v.x) <= 0.96 && Math.abs(v.y) <= 0.94 && v.z < 1;
       });
-    };
-    let lo = 2, hi = 60;
-    for (let k = 0; k < 30; k++) { const mid = (lo + hi) / 2; if (fits(mid)) hi = mid; else lo = mid; }
-    return { pos: target.clone().addScaledVector(dir, hi), target };
+    }, 2, 60);
+    if (portrait) {
+      const foot = new THREE.Vector3(0, 0, radius), top = new THREE.Vector3(0, CABINET.height, radius);
+      const small = (dd) => {
+        const cam = place(target, dir, dd);
+        return (top.clone().project(cam).y - foot.clone().project(cam).y) / 2 < FRONT_MIN;
+      };
+      d = Math.min(d, search(small, 1, 60));
+    }
+    return { pos: target.clone().addScaledVector(dir, d), target };
   }
 
-  // Close shot: in front of the front cabinet's screen, along its normal, at
-  // a distance where the screen fills CLOSE_FILL of the smaller dimension.
+  // Close shot: facing the front cabinet's screen, framing the band from the
+  // screen's bottom edge to a strip of the marquee above it, as tight as that
+  // band and the side margins allow. Landscape is bound by that band;
+  // portrait by the screen's width at CLOSE_FILL.
   function closePose(aspect) {
-    const ref = cabinets[0];
-    const u = ref.userData;
-    const q = new THREE.Quaternion();
-    u.screen.getWorldQuaternion(q);
-    const cabQ = ref.getWorldQuaternion(new THREE.Quaternion());
-    // Screen orientation relative to its cabinet, placed at the front position.
-    const local = cabQ.clone().invert().multiply(q);
-    const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(local);
-    const centre = u.screenCenter.clone().add(new THREE.Vector3(0, 0, radius));
-    const tanV = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+    const ref = cabinets[0], u = ref.userData;
+    ref.updateWorldMatrix(true, true);
+    // A point in obj's local space, in world space with this cabinet at the front.
+    const atFront = (obj, x, y, z = 0) =>
+      ref.worldToLocal(obj.localToWorld(new THREE.Vector3(x, y, z))).add(new THREE.Vector3(0, 0, radius));
     const { w, h } = u.screenSize;
-    const dV = h / 2 / (CLOSE_FILL * tanV);
-    const dH = w / 2 / (CLOSE_FILL * tanV * aspect);
-    const d = aspect >= 1 ? Math.max(dV, w / 2 / (0.92 * tanV * aspect)) : Math.max(dH, h / 2 / (0.92 * tanV));
-    const target = centre.clone().add(new THREE.Vector3(0, EYE_LIFT * 0.5, 0));
-    const pos = centre.clone().addScaledVector(normal, d).add(new THREE.Vector3(0, EYE_LIFT, 0));
-    return { pos, target };
+    const centre = atFront(u.screen, 0, 0);
+    const normal = atFront(u.screen, 0, 0, 1).sub(centre).normalize();
+    const up = atFront(u.screen, 0, 1).sub(centre).normalize();
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => atFront(u.screen, sx * w / 2, sy * h / 2));
+    const mh = u.marquee.geometry.parameters.height;
+    const reveal = atFront(u.marquee, 0, -mh / 2 + MARQUEE_REVEAL);
+    const top = reveal.clone().sub(centre).dot(up);
+    const target = centre.clone().addScaledVector(up, (top - h / 2) / 2);
+    probe.aspect = aspect;
+    probe.updateProjectionMatrix();
+    const xMax = aspect < 1 ? CLOSE_FILL : 0.92;
+    // Landscape is bound by the band, and square on the screen would fill
+    // only ~57% of the height. A slightly low eye (CLOSE_PITCH) shortens the
+    // screen-to-marquee gap in projection, so the screen fills over 60% with
+    // only mild keystone. Portrait has spare height and stays square on.
+    const right = new THREE.Vector3().crossVectors(up, normal).normalize();
+    const dir = normal.clone().applyAxisAngle(right, aspect < 1 ? 0 : -CLOSE_PITCH);
+    const d = search((dd) => {
+      const cam = place(target, dir, dd);
+      const inside = corners.every((p) => {
+        const v = p.clone().project(cam);
+        return Math.abs(v.x) <= xMax && Math.abs(v.y) <= 0.96;
+      });
+      return inside && reveal.clone().project(cam).y <= 0.985;
+    }, 0.2, 10);
+    return { pos: target.clone().addScaledVector(dir, d), target };
   }
 
   // --- Animation state -----------------------------------------------------

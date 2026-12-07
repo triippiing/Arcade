@@ -48,6 +48,13 @@ test('close shot fills the view with the screen', async ({ page }) => {
   expect(r.minY).toBeGreaterThanOrEqual(0);
   expect(r.maxX).toBeLessThanOrEqual(r.w);
   expect(r.maxY).toBeLessThanOrEqual(r.h);
+  // A strip of the marquee shows above the screen: its lower edge is in frame.
+  const m = await page.evaluate(() => window.marqueeBottom(0));
+  expect(m.x).toBeGreaterThanOrEqual(0);
+  expect(m.x).toBeLessThanOrEqual(m.w);
+  expect(m.y).toBeGreaterThanOrEqual(0);
+  expect(m.y).toBeLessThanOrEqual(m.h);
+  expect(m.y).toBeLessThan(r.minY);
   await page.screenshot({ path: `test-results/scene-close-${test.info().project.name}.png` });
   expect(errors).toEqual([]);
 });
@@ -99,3 +106,15 @@ test('retarget mid-turn does not jump', async ({ page }) => {
   expect(samples.at(-1)).toBeCloseTo(target, 2);
   expect(Math.min(...samples)).toBeGreaterThan(target - 0.1 * (2 * Math.PI / COUNT) * 2);
 });
+
+for (const [w, h] of [[390, 844], [390, 520]]) {
+  test(`portrait ring shot keeps the front cabinet large at ${w}x${h}`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await open(page);
+    await page.evaluate(() => { window.scene.resize(); window.scene.show({ step: 0, index: 0, shot: 'ring' }); });
+    await page.waitForTimeout(1000);
+    expect(await page.evaluate(() => window.cabinetHeightFrac(0))).toBeGreaterThanOrEqual(0.3);
+    expect(offCentre(await page.evaluate(() => window.project(0)))).toBeLessThanOrEqual(0.05);
+    await page.screenshot({ path: `test-results/scene-ring-${w}x${h}-${test.info().project.name}.png` });
+  });
+}

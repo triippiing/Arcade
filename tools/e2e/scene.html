@@ -63,6 +63,22 @@ window.screenRect = (i) => {
   };
 };
 
+// The marquee panel's lower edge (centre) in canvas pixels.
+window.marqueeBottom = (i) => {
+  const m = window.scene.debug.cabinets[i].userData.marquee;
+  return { ...toCanvas(m, 0, -m.geometry.parameters.height / 2), w: canvas.clientWidth, h: canvas.clientHeight };
+};
+
+// Cabinet i's projected height (floor to top at its origin) as a share of the canvas height.
+window.cabinetHeightFrac = (i) => {
+  const cab = window.scene.debug.cabinets[i];
+  const { camera } = window.scene.debug;
+  camera.updateMatrixWorld();
+  cab.updateWorldMatrix(true, false);
+  const y = (h) => new THREE.Vector3(0, h, 0).applyMatrix4(cab.matrixWorld).project(camera).y;
+  return (y(1.8) - y(0)) / 2;
+};
+
 window.clientOf = (i) => {
   const p = window.project(i), r = canvas.getBoundingClientRect();
   return { x: r.left + p.x, y: r.top + p.y };

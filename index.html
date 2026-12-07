@@ -7,17 +7,45 @@
 <meta name="description" content="Playable browser games. Built for fun, mostly about storage.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Bungee&family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="assets/css/arcade.css">
+<script type="importmap">{"imports":{"three":"./assets/vendor/three/three.module.js"}}</script>
+<script type="module" src="assets/js/main.js"></script>
 </head>
 <body>
 <header class="site-head">
-  <h1>Arcade <span class="dim">Cabinet select</span></h1>
+  <h1>Arcade</h1>
   <p class="lede">Short browser games about keeping data alive while something tries to destroy it. Pick a cabinet and play.</p>
-  <p class="status"><span class="led" aria-hidden="true"></span>Free play. No coins, no accounts.</p>
+  <p class="status">Free play. No coins, no accounts.</p>
 </header>
 
 <main>
+  <section class="stage" id="stage" aria-label="Game cabinets">
+    <canvas class="scene" id="scene" aria-hidden="true"></canvas>
+    <p class="loading" id="loading">Loading cabinets</p>
+    <div class="stage-nav">
+      <button class="nav-btn" id="prev" type="button" aria-label="Previous cabinet">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 5l-7 7 7 7"/></svg>
+      </button>
+      <button class="nav-btn nav-wide" id="stepup" type="button" aria-label="Step up to the screen">Step up</button>
+      <button class="nav-btn nav-wide" id="back" type="button" aria-label="Back to the carousel">Back</button>
+      <button class="nav-btn" id="next" type="button" aria-label="Next cabinet">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 5l7 7-7 7"/></svg>
+      </button>
+    </div>
+    <div class="dots" id="dots"></div>
+  </section>
+
+  <section class="info" id="info" aria-labelledby="info-title">
+    <h2 class="info-title"><span id="info-title"></span> <span class="badge" id="info-badge" hidden>New</span></h2>
+    <p class="info-blurb" id="info-blurb"></p>
+    <p class="info-controls" id="info-controls"></p>
+    <ul class="info-tags" id="info-tags" role="list"></ul>
+    <a class="play" id="info-play" href="#games">Play</a>
+  </section>
+
+  <p class="visually-hidden" id="announce" aria-live="polite"></p>
+
   <!-- BEGIN GENERATED GAMES -->
 <ul class="games" id="games" role="list">
 <li class="game" data-slug="fcm5-brick-build" data-title="FCM5 Brick Build" data-marquee="FCM5 Brick Build" data-cabinet="#0f62fe"

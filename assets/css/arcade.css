@@ -259,31 +259,55 @@ main,
   }
 }
 
-/* 3D stage and info panel: hidden until the scene runs (has-3d). */
+/* 3D stage and info panel. Hidden until the scene runs (has-3d); while it
+   loads (loading-3d) the stage holds its place above the list and shows the
+   progress line, then the canvas fades in and the list steps aside. */
 
 .stage,
+.dots,
 .info { display: none; }
 
-.has-3d .stage,
-.has-3d .info { display: block; }
-
+.loading-3d .stage,
+.has-3d .stage { display: block; }
+.has-3d .dots { display: flex; }
+.has-3d .info { display: grid; }
 .has-3d .games { display: none; }
 
 .stage {
   position: relative;
   width: 100%;
-  aspect-ratio: 16 / 9;
-  max-height: 70vh;
-  border-radius: 8px;
+  /* Landscape on desktop; the scene frames the whole ring at any width. */
+  height: min(600px, 68vh);
+  height: min(600px, 68svh);
+  min-height: 360px;
+  border-radius: 12px;
   overflow: hidden;
   background: var(--room);
+}
+
+/* The rendered floor falls off darker than the page: blend the stage's foot
+   into the room so it has no hard bottom edge. */
+.stage::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 22%;
+  background: linear-gradient(to bottom, rgb(20 17 19 / 0), var(--room));
+  pointer-events: none;
 }
 
 .scene {
   display: block;
   width: 100%;
   height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  /* Vertical swipes scroll the page; horizontal ones turn the ring. */
+  touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent;
 }
+
+.has-3d .scene { opacity: 1; }
 
 .loading {
   position: absolute;
@@ -292,33 +316,49 @@ main,
   margin: 0;
   transform: translate(-50%, -50%);
   color: var(--muted);
+  font-size: 0.9375rem;
 }
 
+/* Controls over the scene: arrows at the sides, Step up / Back at the foot. */
 .stage-nav {
   position: absolute;
-  inset: auto 0 1rem;
-  display: flex;
-  justify-content: center;
-  gap: 0.5rem;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
 }
 
+.has-3d .stage-nav > * { pointer-events: auto; }
+
 .nav-btn {
-  min-width: 2.75rem;
-  min-height: 2.75rem;
-  padding: 0 0.75rem;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: rgb(20 17 19 / 0.85);
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #4a4044;
+  background: #221d20;
   color: var(--ink);
-  font: 500 0.9375rem/1 var(--text);
+  font: 500 1rem/1 var(--text);
   cursor: pointer;
 }
 
-.nav-btn:hover { background: var(--raised); }
+.nav-btn:hover { background: #2e272b; }
+
+#prev,
+#next {
+  top: 50%;
+  width: 52px;
+  height: 52px;
+  margin-top: -26px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+#prev { left: max(4%, 12px); }
+#next { right: max(4%, 12px); }
 
 .nav-btn svg {
-  width: 1.25rem;
-  height: 1.25rem;
+  width: 1.375rem;
+  height: 1.375rem;
   fill: none;
   stroke: currentColor;
   stroke-width: 2.5;
@@ -326,65 +366,148 @@ main,
   stroke-linejoin: round;
 }
 
-#back { display: none; }
-.shot-close #back { display: inline-block; }
-.shot-close #stepup,
-.shot-close #prev,
-.shot-close #next { display: none; }
-
-.dots {
-  position: absolute;
-  inset: 1rem 0 auto;
-  display: flex;
-  justify-content: center;
-  gap: 0.375rem;
+.nav-wide {
+  left: 50%;
+  bottom: 1.25rem;
+  min-height: 44px;
+  padding: 0 1.5rem;
+  border-radius: 999px;
+  transform: translateX(-50%);
+  background: rgb(34 29 32 / 0.9);
 }
 
+#back { display: none; }
+.shot-close #back { display: inline-flex; }
+.shot-close #stepup { display: none; }
+
+/* One button per game; the current one is wide and in its cabinet colour. */
+.dots {
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.125rem;
+  padding: 0.75rem 0 0;
+}
+
+.dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+}
+
+.dot::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 5px;
+  background: #4a4044;
+}
+
+.dot:hover::before { background: #6a5c62; }
+.dot[aria-current='true']::before { width: 28px; background: var(--dot, var(--ink)); }
+
+/* Info panel for the front game: words left, controls, tags and Play right. */
 .info {
   --cab: var(--cab-default);
-  padding: 1.5rem 0;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 1.5rem 3.5rem;
+  padding: 1.25rem 0 0.5rem;
 }
 
 .info-title {
   margin: 0;
   font-weight: 700;
-  font-size: 1.5rem;
-  line-height: 1.25;
+  font-size: clamp(1.75rem, 4vw, 2.5rem);
+  line-height: 1.08;
+  text-wrap: balance;
 }
 
-.info-blurb { margin: 0.5rem 0 0; max-width: 40rem; color: var(--muted); }
-.info-controls { margin: 0.75rem 0 0; color: var(--muted); font-size: 0.875rem; }
+.info-title .badge { vertical-align: 0.45em; }
+
+.info-blurb {
+  margin: 0.875rem 0 0;
+  max-width: 62ch;
+  font-size: 1.0625rem;
+  line-height: 1.6;
+  color: #d8cfca;
+}
+
+.info-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.info-controls { margin: 0; color: var(--muted); font-size: 0.9375rem; line-height: 1.55; }
+.info-controls strong { color: var(--ink); font-weight: 500; margin-right: 0.25rem; }
 
 .info-tags {
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
   list-style: none;
-  margin: 1rem 0 0;
+  margin: 0;
   padding: 0;
 }
 
 .info-tags li {
-  padding: 0.1rem 0.5rem;
+  padding: 0.2rem 0.6rem;
   border-radius: 4px;
   background: var(--tag);
-  color: var(--muted);
-  font-size: 0.8125rem;
+  color: #d8cfca;
+  font-size: 0.875rem;
 }
 
+/* Background and text colour are set per game by main.js (text picked for
+   4.5:1 on the cabinet colour); these are the no-script values. */
 .play {
-  display: inline-block;
-  margin-top: 1.25rem;
-  padding: 0.7rem 1.75rem;
-  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  margin-top: 0.25rem;
+  padding: 0 1.625rem;
+  border-radius: 10px;
   background: var(--cab);
-  background: color-mix(in srgb, var(--cab) 72%, #000);
   color: #fff;
   font-weight: 700;
+  font-size: 1.0625rem;
   text-decoration: none;
 }
 
+.play:hover { filter: brightness(1.08); }
+
+@media (max-width: 700px) {
+  .stage {
+    /* Full bleed and portrait: keeps the scene aspect inside the range the
+       phone framing is tested for (about 0.46 to 0.75). */
+    width: auto;
+    margin-inline: -1.25rem;
+    height: min(72vh, 640px);
+    height: min(72svh, 640px);
+    min-height: 0;
+    border-radius: 0;
+  }
+
+  #prev,
+  #next {
+    width: 44px;
+    height: 44px;
+    margin-top: -22px;
+  }
+
+  .info { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
+}
+
 @media (prefers-reduced-motion: no-preference) {
+  .scene { transition: opacity 400ms ease; }
+  .dot::before { transition: width 300ms ease, background-color 300ms ease; }
   .nav-btn,
   .game-art { transition: background-color 150ms ease, box-shadow 150ms ease; }
 }

@@ -357,8 +357,10 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     }
   }
 
+  let frontIndex = 0;
   function show({ step, shot }) {
     const now = performance.now();
+    frontIndex = ((step % count) + count) % count;
     const goal = ringAngle(step, count);
     if (reducedMotion) {
       Object.assign(turnAnim, { target: goal, x0: 0, v0: 0, t0: now, angle: goal, vel: 0 });
@@ -443,20 +445,31 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
 
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
+  // Point the raycaster through a client-space point; false if the canvas has no size.
+  function aim(clientX, clientY) {
+    const r = canvas.getBoundingClientRect();
+    if (!r.width || !r.height) return false;
+    ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    camera.updateMatrixWorld();
+    ring.updateMatrixWorld(true);
+    raycaster.setFromCamera(ndc, camera);
+    return true;
+  }
 
   return {
     show,
     resize,
     pickAt(clientX, clientY) {
-      const r = canvas.getBoundingClientRect();
-      if (!r.width || !r.height) return null;
-      ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
-      camera.updateMatrixWorld();
-      ring.updateMatrixWorld(true);
-      raycaster.setFromCamera(ndc, camera);
+      if (!aim(clientX, clientY)) return null;
       const hit = raycaster.intersectObjects(cabinets, true)[0];
       for (let o = hit?.object; o; o = o.parent) if (o.userData?.gameIndex !== undefined) return o.userData.gameIndex;
       return null;
+    },
+    // True when the point lands on the front cabinet's CRT glass (its halo
+    // and the rest of the cabinet do not count).
+    hitsScreen(clientX, clientY) {
+      if (!aim(clientX, clientY)) return false;
+      return raycaster.intersectObject(cabinets[frontIndex].userData.screen, false).length > 0;
     },
     onLost(fn) { lost.push(fn); },
     dispose() {

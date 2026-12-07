@@ -118,3 +118,21 @@ for (const [w, h] of [[390, 844], [390, 520]]) {
     await page.screenshot({ path: `test-results/scene-ring-${w}x${h}-${test.info().project.name}.png` });
   });
 }
+
+test('hitsScreen is true only on the front cabinet screen', async ({ page }) => {
+  // Reduced motion: shots are instant cuts, so hit points do not depend on frame timing.
+  await open(page, '?reduced=1');
+  await page.evaluate(() => window.scene.show({ step: 1, index: 1, shot: 'close' }));
+  await page.evaluate(() => window.frame());
+  const c = await page.evaluate(() => window.clientOf(1));
+  expect(await page.evaluate(({ x, y }) => window.scene.hitsScreen(x, y), c)).toBe(true);
+  expect(await page.evaluate(() => window.scene.hitsScreen(2, 2))).toBe(false);
+  // Ring shot: a side cabinet's screen is not the front screen.
+  await page.evaluate(() => window.scene.show({ step: 1, index: 1, shot: 'ring' }));
+  await page.evaluate(() => window.frame());
+  const side = await page.evaluate(() => window.clientOf(2));
+  expect(await page.evaluate(({ x, y }) => window.scene.pickAt(x, y), side)).toBe(2);
+  expect(await page.evaluate(({ x, y }) => window.scene.hitsScreen(x, y), side)).toBe(false);
+  const front = await page.evaluate(() => window.clientOf(1));
+  expect(await page.evaluate(({ x, y }) => window.scene.hitsScreen(x, y), front)).toBe(true);
+});

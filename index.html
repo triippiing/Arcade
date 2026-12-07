@@ -33,15 +33,19 @@
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 5l7 7-7 7"/></svg>
       </button>
     </div>
-    <div class="dots" id="dots"></div>
   </section>
+  <div class="dots" id="dots"></div>
 
   <section class="info" id="info" aria-labelledby="info-title">
-    <h2 class="info-title"><span id="info-title"></span> <span class="badge" id="info-badge" hidden>New</span></h2>
-    <p class="info-blurb" id="info-blurb"></p>
-    <p class="info-controls" id="info-controls"></p>
-    <ul class="info-tags" id="info-tags" role="list"></ul>
-    <a class="play" id="info-play" href="#games">Play</a>
+    <div class="info-main">
+      <h2 class="info-title"><span id="info-title"></span> <span class="badge" id="info-badge" hidden>New</span></h2>
+      <p class="info-blurb" id="info-blurb"></p>
+    </div>
+    <div class="info-side">
+      <p class="info-controls" id="info-controls"></p>
+      <ul class="info-tags" id="info-tags" role="list"></ul>
+      <a class="play" id="info-play" href="#games">Play</a>
+    </div>
   </section>
 
   <p class="visually-hidden" id="announce" aria-live="polite"></p>

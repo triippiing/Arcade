@@ -1,6 +1,6 @@
 # FCM5 Brick Build
 
-Build IBM's FlashCore Module 5 brick by brick: 207 pieces behind 12 doors, one door each weekday from 9 to 24 December 2026 (9, 10, 11, 14, 15, 16, 17, 18, 21, 22, 23 and 24 December). Each door brings new pieces and a fact about the real drive.
+Build IBM's FlashCore Module 5 brick by brick: 207 pieces behind 12 doors, one door a day from 13 to 24 December 2026, opening at midnight on the player's own clock. Each door brings new pieces and a fact about the real drive.
 
 This folder is the finished, built game. It needs no build step and no server code: any static host serves it, GitHub Pages included. All of its paths are relative, so it works from any address.
 

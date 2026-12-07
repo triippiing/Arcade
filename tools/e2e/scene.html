@@ -79,6 +79,24 @@ window.cabinetHeightFrac = (i) => {
   return (y(1.8) - y(0)) / 2;
 };
 
+// The lamp shade's mouth (its bottom rim) in canvas pixels: the extremes of
+// points round the rim.
+window.lampRim = () => {
+  const { camera, lamp } = window.scene.debug;
+  camera.updateMatrixWorld();
+  lamp.updateWorldMatrix(true, false);
+  const pts = Array.from({ length: 24 }, (_, k) => {
+    const a = (k / 24) * 2 * Math.PI;
+    const v = new THREE.Vector3(0.28 * Math.sin(a), 0, 0.28 * Math.cos(a)).applyMatrix4(lamp.matrixWorld).project(camera);
+    return { x: (v.x + 1) / 2 * canvas.clientWidth, y: (1 - v.y) / 2 * canvas.clientHeight, z: v.z };
+  });
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  return {
+    minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys),
+    behind: pts.some((p) => p.z >= 1), w: canvas.clientWidth, h: canvas.clientHeight,
+  };
+};
+
 window.clientOf = (i) => {
   const p = window.project(i), r = canvas.getBoundingClientRect();
   return { x: r.left + p.x, y: r.top + p.y };

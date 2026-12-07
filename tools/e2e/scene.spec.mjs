@@ -40,6 +40,8 @@ test('close shot fills the view with the screen', async ({ page }) => {
   const errors = await open(page);
   await page.evaluate(() => window.scene.show({ step: 0, index: 0, shot: 'close' }));
   await page.waitForTimeout(1000);
+  // The camera moves only on rendered frames: let one land after the dolly ends.
+  await page.evaluate(() => window.frame());
   const r = await page.evaluate(() => window.screenRect(0));
   const smaller = Math.min(r.w, r.h);
   const extent = r.w <= r.h ? r.maxX - r.minX : r.maxY - r.minY;
@@ -137,11 +139,31 @@ test('hitsScreen is true only on the front cabinet screen', async ({ page }) => 
   expect(await page.evaluate(({ x, y }) => window.scene.hitsScreen(x, y), front)).toBe(true);
 });
 
+// The front cabinet stays the subject at >= 0.40 of the height (relaxed from
+// 0.45 when the lamp came back into the landscape frame; it measures ~0.42).
 test('landscape ring shot keeps the front cabinet large', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await open(page, '?reduced=1');
   await page.evaluate(() => { window.scene.resize(); window.scene.show({ step: 0, index: 0, shot: 'ring' }); });
   await page.evaluate(() => window.frame());
-  expect(await page.evaluate(() => window.cabinetHeightFrac(0))).toBeGreaterThanOrEqual(0.45);
+  expect(await page.evaluate(() => window.cabinetHeightFrac(0))).toBeGreaterThanOrEqual(0.40);
   expect(offCentre(await page.evaluate(() => window.project(0)))).toBeLessThanOrEqual(0.05);
 });
+
+// Spec: the carousel shot has the whole ring and lamp in frame, one visible
+// fixture overhead. Landscape keeps at least the shade's rim in the canvas.
+for (const [w, h] of [[1280, 720], [960, 520], [1440, 560]]) {
+  test(`landscape ring shot shows the lamp fixture at ${w}x${h}`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await open(page, '?reduced=1');
+    await page.evaluate(() => { window.scene.resize(); window.scene.show({ step: 0, index: 0, shot: 'ring' }); });
+    await page.evaluate(() => window.frame());
+    const rim = await page.evaluate(() => window.lampRim());
+    expect(rim.behind).toBe(false);
+    expect(rim.minY).toBeGreaterThanOrEqual(0);
+    expect(rim.maxY).toBeLessThanOrEqual(rim.h);
+    expect(rim.minX).toBeGreaterThanOrEqual(0);
+    expect(rim.maxX).toBeLessThanOrEqual(rim.w);
+    expect(await page.evaluate(() => window.cabinetHeightFrac(0))).toBeGreaterThanOrEqual(0.40);
+  });
+}

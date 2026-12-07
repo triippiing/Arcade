@@ -14,10 +14,11 @@ const TAP_PX = 10;    // more travel than this is not a tap
 
 window.__arcade = { ready: false, state: null, frontIndex: () => null, pickAt: () => null };
 
+// three r186 renders with WebGL 2 only: a WebGL 1-only browser gets the list.
 function webglAvailable() {
   try {
     const c = document.createElement('canvas');
-    const gl = c.getContext('webgl2') || c.getContext('webgl');
+    const gl = c.getContext('webgl2');
     gl?.getExtension('WEBGL_lose_context')?.loseContext();
     return !!gl;
   } catch {

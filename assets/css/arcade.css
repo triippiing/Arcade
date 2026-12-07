@@ -276,9 +276,12 @@ main,
 .stage {
   position: relative;
   width: 100%;
-  /* Landscape on desktop; the scene frames the whole ring at any width. */
-  height: min(600px, 68vh);
-  height: min(600px, 68svh);
+  /* Landscape on desktop; the scene frames the whole ring at any width. The
+     height leaves room in the first screen for the compact header above and
+     the dots, the front game's title and Play below (about 17.5rem in all),
+     so a laptop sees what is in front and how to play it without scrolling. */
+  height: min(560px, calc(100vh - 17.5rem));
+  height: min(560px, calc(100svh - 17.5rem));
   min-height: 360px;
   border-radius: 12px;
   overflow: hidden;
@@ -302,8 +305,10 @@ main,
   height: 100%;
   opacity: 0;
   cursor: pointer;
-  /* Vertical swipes scroll the page; horizontal ones turn the ring. */
+  /* Vertical swipes scroll the page; horizontal ones turn the ring. Pinch
+     zoom stays with the browser where pan-y pinch-zoom is understood. */
   touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -319,14 +324,17 @@ main,
   font-size: 0.9375rem;
 }
 
-/* Controls over the scene: arrows at the sides, Step up / Back at the foot. */
+/* Controls over the scene: arrows at the sides, Step up / Back at the foot.
+   Hidden (and out of the tab order) until the scene is ready. */
 .stage-nav {
+  display: none;
   position: absolute;
   inset: 0;
   z-index: 1;
   pointer-events: none;
 }
 
+.has-3d .stage-nav { display: block; }
 .has-3d .stage-nav > * { pointer-events: auto; }
 
 .nav-btn {
@@ -493,6 +501,27 @@ main,
 }
 
 .play:hover { filter: brightness(1.08); }
+
+/* Wider windows: a compact header (title left, lede and status right) and
+   Play at the top of the side column, level with the title, so both sit in
+   the first screen under the stage. */
+@media (min-width: 701px) {
+  .site-head {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: end;
+    gap: 0.5rem 2.5rem;
+    padding: 1.75rem 0 1.25rem;
+  }
+
+  .site-head h1 { grid-row: 1 / span 2; align-self: center; }
+  .site-head .lede { margin: 0; }
+  .site-head .status { margin: 0; }
+
+  .dots { padding-top: 0.25rem; }
+  .info { padding-top: 0.5rem; }
+  .info-side .play { order: -1; margin-top: 0; }
+}
 
 @media (max-width: 700px) {
   .stage {

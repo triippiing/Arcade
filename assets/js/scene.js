@@ -18,8 +18,9 @@ const MARQUEE_REVEAL = 0.015; // metres of marquee shown above the screen in the
 const CLOSE_PITCH = 0.3;      // radians: landscape close shot looks slightly up at the screen
 const FRONT_MIN = 0.36;       // portrait ring shot: front cabinet's share of the height
 const FRONT_MIN_WIDE = 0.48;  // landscape ring shot: the same, wider frame
-const RING_TARGET_Y = 1.6;    // landscape ring shot aims here on the front column
+const RING_TARGET_Y = 1.74;    // landscape ring shot aims here on the front column
 const RING_TILT = 0.12;       // landscape ring shot elevation (radians)
+const LAMP_RIM_Y_MAX = 0.9;   // landscape ring shot: the shade rim sits at most this high (NDC)
 
 const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -262,8 +263,15 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
   // Ring shot: back and a little above, pulled back until the whole ring and
   // the lamp fit the frame at this aspect, then capped so the lit front
   // cabinet stays the subject: at least FRONT_MIN (portrait) or FRONT_MIN_WIDE
-  // (landscape) of the height. Outer cabinets crop at the edges. The shot is
-  // centred on the front column from floor to lamp.
+  // (landscape) of the height. Outer cabinets crop at the edges. Landscape
+  // never comes closer than the distance that keeps the lamp shade's rim and
+  // the front cabinet's foot in frame, so the one fixture overhead stays in
+  // the shot (the shade's top may crop).
+  const LAMP_RIM = 0.28;   // shade radius at its mouth (lampFixture profile)
+  const rimPoints = Array.from({ length: 16 }, (_, k) => {
+    const a = (k / 16) * 2 * Math.PI;
+    return new THREE.Vector3(LAMP_RIM * Math.sin(a), LAMP_Y, lampPos.z + LAMP_RIM * Math.cos(a));
+  });
   function ringPose(aspect) {
     const portrait = aspect < 1;
     const target = portrait ? new THREE.Vector3(0, 1.75, radius) : new THREE.Vector3(0, RING_TARGET_Y, radius);
@@ -277,13 +285,14 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
       const a = (k / 24) * 2 * Math.PI;
       for (const y of [0, CABINET.height]) pts.push(new THREE.Vector3(r * Math.sin(a), y, r * Math.cos(a)));
     }
-    let d = search((dd) => {
+    const fits = (points, xMax, yMax) => (dd) => {
       const cam = place(target, dir, dd);
-      return pts.every((p) => {
+      return points.every((p) => {
         const v = p.clone().project(cam);
-        return Math.abs(v.x) <= 0.96 && Math.abs(v.y) <= 0.94 && v.z < 1;
+        return Math.abs(v.x) <= xMax && Math.abs(v.y) <= yMax && v.z < 1;
       });
-    }, 2, 60);
+    };
+    let d = search(fits(pts, 0.96, 0.94), 2, 60);
     const foot = new THREE.Vector3(0, 0, radius), top = new THREE.Vector3(0, CABINET.height, radius);
     const min = portrait ? FRONT_MIN : FRONT_MIN_WIDE;
     const small = (dd) => {
@@ -291,6 +300,10 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
       return (top.clone().project(cam).y - foot.clone().project(cam).y) / 2 < min;
     };
     d = Math.min(d, search(small, 1, 60));
+    if (!portrait) {
+      const footFront = new THREE.Vector3(0, 0, radius + CABINET.depth / 2);
+      d = Math.max(d, search(fits([...rimPoints, foot, footFront], 0.96, LAMP_RIM_Y_MAX), 1, 60));
+    }
     return { pos: target.clone().addScaledVector(dir, d), target };
   }
 
@@ -361,6 +374,7 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
       view.pos.copy(p.pos);
       view.target.copy(p.target);
     }
+    if (reducedMotion) requestRender();
   }
 
   let frontIndex = 0;
@@ -380,6 +394,7 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
       camAnim.t0 = reducedMotion ? -Infinity : now;
     }
     update(now);
+    if (reducedMotion) requestRender();
   }
 
   const tint = new THREE.Color();
@@ -441,13 +456,34 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
   const onContextLost = () => { for (const fn of lost) fn(); };
   canvas.addEventListener('webglcontextlost', onContextLost);
 
-  const loop = () => { update(performance.now()); renderer.render(scene, camera); };
-  const onVisibility = () => renderer.setAnimationLoop(document.hidden ? null : loop);
-  document.addEventListener('visibilitychange', onVisibility);
+  // The loop runs only while the canvas is on screen and the tab is shown.
+  // With motion allowed it renders every frame (turns, dollies and the CRT
+  // flicker); with reduced motion nothing moves on its own, so it renders
+  // once on demand after a show, a resize or coming back into view.
+  let frames = 0, onScreen = true, pending = 0;
+  const render = () => { update(performance.now()); renderer.render(scene, camera); frames++; };
+  const viewable = () => onScreen && !document.hidden;
+  function requestRender() {
+    if (pending || !viewable()) return;
+    pending = requestAnimationFrame(() => { pending = 0; if (viewable()) render(); });
+  }
+  function schedule() {
+    const run = viewable() && !reducedMotion;
+    renderer.setAnimationLoop(run ? render : null);
+    if (reducedMotion) requestRender();
+  }
+  document.addEventListener('visibilitychange', schedule);
+  const io = typeof IntersectionObserver === 'function'
+    ? new IntersectionObserver((entries) => {
+      onScreen = entries.at(-1).isIntersecting;
+      schedule();
+    })
+    : null;
+  io?.observe(canvas);
 
   resize();
   show({ step: 0, index: 0, shot: 'ring' });
-  onVisibility();
+  schedule();
 
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
@@ -480,12 +516,15 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     onLost(fn) { lost.push(fn); },
     dispose() {
       renderer.setAnimationLoop(null);
-      document.removeEventListener('visibilitychange', onVisibility);
+      cancelAnimationFrame(pending);
+      io?.disconnect();
+      document.removeEventListener('visibilitychange', schedule);
       canvas.removeEventListener('webglcontextlost', onContextLost);
       disposeTree(scene);
       renderer.dispose();
       lost.length = 0;
     },
-    debug: { camera, ring, cabinets, renderer },
+    // Test-only. frames counts renders, so tests can see the loop idle.
+    debug: { camera, ring, cabinets, renderer, lamp, get frames() { return frames; } },
   };
 }

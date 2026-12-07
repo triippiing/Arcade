@@ -13,7 +13,9 @@ export function toColor(hex) {
   return c;
 }
 
-// Mix towards black (amount < 0) or white (amount > 0) in sRGB, returned as CSS.
+// Mix towards black (amount < 0) or white (amount > 0), returned as CSS sRGB
+// hex. THREE.Color holds linear values, so the mix happens in linear light
+// (a given amount reads lighter than the same mix done in sRGB).
 export function shade(hex, amount) {
   const c = toColor(hex);
   const target = new THREE.Color(amount < 0 ? 0x000000 : 0xffffff);

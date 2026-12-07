@@ -5,6 +5,7 @@
 export const DEFAULT_CABINET = '#7a6a70';
 export const ROOM = '#141113';
 export const WHITE = '#ffffff';
+export const BLACK = '#000000';
 
 // '#rgb' or '#rrggbb' (any case) as lower-case '#rrggbb'; anything else gives the default.
 export function normalHex(value) {
@@ -48,9 +49,10 @@ export function contrastRatio(a, b) {
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
 }
 
-// Text colour for a button filled with the cabinet colour: white or the room's
-// near-black, whichever contrasts more. Every current cabinet passes 4.5:1;
-// a mid-tone colour (luminance near 0.19) can fall just short with both.
+// Text colour for a button filled with the cabinet colour: white or pure
+// black, whichever contrasts more. One of the two always reaches at least
+// 4.58:1 (the worst case is a mid-tone with luminance near 0.18), so any
+// cabinet colour passes 4.5:1. The room's near-black could fall to ~4.3:1.
 export function playTextColor(cabinet) {
-  return contrastRatio(cabinet, WHITE) >= contrastRatio(cabinet, ROOM) ? WHITE : ROOM;
+  return contrastRatio(cabinet, WHITE) >= contrastRatio(cabinet, BLACK) ? WHITE : BLACK;
 }

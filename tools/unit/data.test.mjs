@@ -54,11 +54,25 @@ test('contrastRatio matches WCAG reference values', () => {
   assert.ok(Math.abs(D.contrastRatio('#ffffff', '#767676') - 4.54) < 0.01);
 });
 
-test('playTextColor picks the better of white and the room colour, >= 4.5:1 for every cabinet', () => {
+test('playTextColor picks the better of white and black, >= 4.5:1 for every cabinet', () => {
   assert.equal(D.playTextColor('#0f62fe'), '#ffffff');
-  assert.equal(D.playTextColor('#1f9d55'), '#141113');
-  assert.equal(D.playTextColor('#ffd166'), '#141113');
+  assert.equal(D.playTextColor('#1f9d55'), '#000000');
+  assert.equal(D.playTextColor('#ffd166'), '#000000');
   for (const c of ['#0f62fe', '#1f9d55', '#f26b1d', '#c8243b', '#0f9e8e']) {
     assert.ok(D.contrastRatio(c, D.playTextColor(c)) >= 4.5, c);
   }
+});
+
+test('playTextColor reaches 4.58:1 for any colour, mid-tones included', () => {
+  // Mid-tones where the room near-black fell short (~4.31:1).
+  for (const c of ['#767676', '#7a7a7a', '#2a8cff', '#e0475e', '#a07a00']) {
+    assert.ok(D.contrastRatio(c, D.playTextColor(c)) >= 4.58, c);
+  }
+  // A coarse sweep of the whole sRGB cube.
+  let worst = Infinity;
+  for (let r = 0; r < 256; r += 15) for (let g = 0; g < 256; g += 15) for (let b = 0; b < 256; b += 15) {
+    const c = '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
+    worst = Math.min(worst, D.contrastRatio(c, D.playTextColor(c)));
+  }
+  assert.ok(worst >= 4.58, `worst ${worst}`);
 });

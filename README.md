@@ -18,8 +18,8 @@ contact is Google Fonts, which sees each visitor's IP address and user agent.
    | `<title>` | yes | Card title |
    | `<meta name="description">` | yes | One line blurb |
    | `<meta name="added" content="YYYY-MM-DD">` | yes | Sort key, and a New badge for 30 days |
-   | `<meta name="keywords">` | no | Comma separated, rendered as chips |
-   | `<meta name="game-accent" content="#36e0c8">` | no | Card accent colour, defaults to the house cyan if omitted |
+   | `<meta name="keywords">` | no | Comma separated, shown as tags under the game |
+   | `<meta name="game-accent" content="#36e0c8">` | no | Fallback cabinet colour when `arcade.json` gives no `cabinet`; defaults to the house cyan if omitted |
    | `<meta name="game-controls">` | no | For example `Arrows or WASD` |
 
    The builder expects `name` before `content` on each meta tag, in that order.
@@ -48,13 +48,42 @@ Run `python3 scripts/build_index.py` locally to see the errors before pushing.
 ./serve.sh     # http://localhost:8000/
 ```
 
+## The home page
+
+The home page is a 3D carousel of arcade cabinets drawn with three.js 0.186.1,
+vendored and minified in `assets/vendor/three/` (see
+[`assets/vendor/three/README.md`](assets/vendor/three/README.md) for its
+licence and how the files were made). There is no bundler and no CDN: the page
+loads it through an import map.
+
+With reduced motion turned on in the system settings the 3D scene stays, but
+turns and the step up to a screen cut straight to their end instead of
+animating, and the screen does not flicker. Without WebGL 2 or import maps, or
+if the scene fails to start, the page shows the generated game list instead.
+
 ## Tests
 
 ```bash
-python3 -m unittest discover -s scripts -t scripts -v
+python3 -m unittest discover -s scripts -t scripts -v   # builder, standard library only
+node --test 'tools/unit/**/*.test.mjs'                  # page logic, Node 22 or later
 ```
 
-Standard library only. No dependencies to install.
+The page itself has Playwright tests (desktop, phone and no-WebGL runs). They
+start their own `python3 -m http.server` on port 8123:
+
+```bash
+cd tools/e2e
+npm ci
+npx playwright install chromium
+npx playwright test
+```
+
+Review stills and a previs clip are a separate run, left out of the default
+one; they are written to `~/Desktop/arcade-carousel/`:
+
+```bash
+CAPTURE=1 npx playwright test --project=capture
+```
 
 ## Hosting your own copy
 
@@ -63,10 +92,11 @@ the source set to the `main` branch, root folder. Your copy will serve at
 `https://<your-user>.github.io/<your-repo-name>/`.
 
 Every path in this site is relative, so it works under any repo name and under a
-custom domain. Nothing is tied to this account. Styling and assets do resolve
-straight off the filesystem, but the card links do not: no browser resolves a
-`file://` directory URL to its `index.html`, so use `serve.sh` for local preview
-instead.
+custom domain. Nothing is tied to this account. Opened straight from the
+filesystem (`file://`) the page shows only the game list: browsers do not load
+ES modules from `file://`, so the 3D carousel never starts, and the game links
+do not resolve a directory to its `index.html` either. Use `serve.sh` for local
+preview instead.
 
 Two notes for a fork:
 

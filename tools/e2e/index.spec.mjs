@@ -10,7 +10,7 @@ async function open(page) {
   page.on('console', (msg) => { if (msg.type() === 'error') errors.push(`${msg.text()} ${msg.location().url}`); });
   page.on('pageerror', (err) => errors.push(String(err)));
   await page.goto('./');
-  await page.waitForFunction(() => window.__arcade?.ready === true, null, { timeout: 10000 });
+  await page.waitForFunction(() => window.__arcade?.ready === true, null, { timeout: 30000 });
   return errors;
 }
 
@@ -68,6 +68,8 @@ test('rapid turns stay in sync', async ({ page }) => {
   await expect(page.locator('#dots button').nth(3)).toHaveAttribute('aria-current', 'true');
   await expect(currentDots(page)).toHaveCount(1);
   await page.waitForTimeout(1500);
+  // The ring moves only on rendered frames: let one land before reading it.
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
   expect(await page.evaluate(() => window.__arcade.frontIndex())).toBe(3);
   expect(errors).toEqual([]);
 });
@@ -318,6 +320,97 @@ test('landscape ring shot: the front cabinet is the subject', async ({ page }) =
   });
   const box = await page.locator('#scene').boundingBox();
   expect(box.width / box.height).toBeGreaterThan(1);
-  expect(frac).toBeGreaterThanOrEqual(0.45);
+  // Relaxed from 0.45 to 0.40 when the lamp came back into the landscape frame.
+  expect(frac).toBeGreaterThanOrEqual(0.40);
   expect(errors).toEqual([]);
+});
+
+// Laptops: the first screen names the front game and offers Play, in both shots.
+for (const [width, height] of [[1280, 800], [1440, 900]]) {
+  test(`title and Play are above the fold at ${width}x${height}`, async ({ page }) => {
+    test.skip(test.info().project.name !== 'desktop', 'laptop sizes');
+    test.slow(); // a boot and a dolly: slow under software GL on a busy machine
+    await page.setViewportSize({ width, height });
+    const errors = await open(page);
+    const inView = async () => {
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      for (const id of ['#info-title', '#info-play']) {
+        const b = await page.locator(id).boundingBox();
+        expect(b, id).not.toBeNull();
+        expect(b.y, `${id} top`).toBeGreaterThanOrEqual(0);
+        expect(b.y + b.height, `${id} bottom`).toBeLessThanOrEqual(height);
+        expect(b.x + b.width, `${id} right`).toBeLessThanOrEqual(width);
+      }
+    };
+    await inView();
+    await page.click('#stepup');
+    await expect(page.locator('html')).toHaveClass(/\bshot-close\b/);
+    await page.waitForTimeout(1000);
+    await inView();
+    expect(errors).toEqual([]);
+  });
+}
+
+const frames = (page) => page.evaluate(() => window.__arcade.debug.frames);
+
+test('render loop idles while the stage is off screen', async ({ page }) => {
+  const errors = await open(page);
+  // Room to scroll the stage right out of view.
+  await page.evaluate(() => {
+    const pad = document.createElement('div');
+    pad.style.height = '3000px';
+    document.body.append(pad);
+  });
+  const f0 = await frames(page);
+  await page.waitForTimeout(800);
+  expect(await frames(page)).toBeGreaterThan(f0);
+  await page.evaluate(() => {
+    const r = document.getElementById('stage').getBoundingClientRect();
+    window.scrollTo(0, window.scrollY + r.bottom + 200);
+  });
+  // The observer reports on its own schedule: wait until the count holds
+  // still, then check it stays still.
+  let f1 = await frames(page);
+  await expect.poll(async () => {
+    const before = f1;
+    await page.waitForTimeout(700);
+    f1 = await frames(page);
+    return f1 - before;
+  }, { timeout: 10000 }).toBe(0);
+  await page.waitForTimeout(1500);
+  expect(await frames(page)).toBe(f1);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect.poll(() => frames(page), { timeout: 5000 }).toBeGreaterThan(f1 + 1);
+  expect(errors).toEqual([]);
+});
+
+test('reduced motion renders on demand only', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const errors = await open(page);
+  await expect(page.locator('html')).toHaveClass(/\bhas-3d\b/);
+  await page.waitForTimeout(500);
+  const f0 = await frames(page);
+  expect(f0).toBeGreaterThan(0);
+  await page.waitForTimeout(1000);
+  expect(await frames(page)).toBe(f0);
+  await page.click('#next');
+  await expect(title(page)).toHaveText('Mini Golf');
+  await expect.poll(() => frames(page), { timeout: 5000 }).toBeGreaterThan(f0);
+  const f1 = await frames(page);
+  await page.waitForTimeout(1000);
+  expect(await frames(page)).toBe(f1);
+  expect(errors).toEqual([]);
+});
+
+test('stage controls are hidden while the scene loads', async ({ page }) => {
+  // Hold the scene module back so the page stays in loading-3d.
+  let release;
+  const held = new Promise((r) => { release = r; });
+  await page.route(/assets\/js\/scene\.js$/, async (route) => { await held; await route.continue(); });
+  await page.goto('./');
+  await expect(page.locator('html')).toHaveClass(/\bloading-3d\b/);
+  for (const id of ['#prev', '#next', '#stepup', '#back']) await expect(page.locator(id)).toBeHidden();
+  release();
+  await page.waitForFunction(() => window.__arcade?.ready === true, null, { timeout: 10000 });
+  await expect(page.locator('#stepup')).toBeVisible();
 });

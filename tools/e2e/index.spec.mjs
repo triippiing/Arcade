@@ -1,5 +1,5 @@
 // The real Arcade home page with the 3D carousel: boot, controls, step-up,
-// info panel and the fallback on context loss. Runs on desktop and phone;
+// the hidden page chrome and its focus chips, and the fallback on context loss. Runs on desktop and phone;
 // the no-webgl projects run fallback.spec.mjs instead.
 import { test, expect } from '@playwright/test';
 
@@ -15,6 +15,11 @@ async function open(page) {
 }
 
 const title = (page) => page.locator('#info-title');
+
+// The page's own buttons are visually hidden while 3D is up (a 1 px clipped
+// box a pointer cannot reach), so tests activate them the way assistive
+// technology does.
+const activate = (page, id) => page.locator(id).evaluate((el) => el.click());
 
 // Routes every games/** request to a stub page and records the URLs, so a
 // launch is seen without loading the game.
@@ -52,24 +57,20 @@ const partPoint = (page, name, dx = 0) => page.evaluate(({ name, dx }) => {
 }, { name, dx });
 
 async function stepUpAndSettle(page) {
-  await page.click('#stepup');
+  await activate(page, '#stepup');
   await expect(page.locator('html')).toHaveClass(/\bshot-close\b/);
   await settle(page);
 }
-const currentDots = (page) => page.locator('#dots button[aria-current="true"]');
 const isClose = (page) => page.evaluate(() => document.documentElement.classList.contains('shot-close'));
 
 test('boots into the carousel', async ({ page }) => {
   const errors = await open(page);
   await expect(page.locator('html')).toHaveClass(/\bhas-3d\b/);
-  await expect(page.locator('#games')).toBeHidden();
+  await expect(page.locator('#games')).toBeAttached();
   await expect(page.locator('#stage')).toBeVisible();
   await expect(page.locator('#loading')).toBeHidden();
   await expect(title(page)).toHaveText(FIRST);
-  await expect(page.locator('#info-badge')).toBeVisible();
-  await expect(page.locator('#dots button')).toHaveCount(5);
-  await expect(page.locator('#dots button').first()).toHaveAttribute('aria-label', `Show ${FIRST}`);
-  await expect(currentDots(page)).toHaveCount(1);
+  await expect(page.locator('#info-badge')).toHaveJSProperty('hidden', false);
   await expect(page.locator('#info-tags li')).toHaveCount(8);
   await expect(page.locator('#info-controls')).toContainText('Drag pieces from the tray');
   await expect(page.locator('#announce')).toHaveText(FIRST);
@@ -78,26 +79,15 @@ test('boots into the carousel', async ({ page }) => {
 
 test('next and previous change the front game', async ({ page }) => {
   const errors = await open(page);
-  await page.click('#next');
+  await activate(page, '#next');
   await expect(title(page)).toHaveText('Mini Golf');
-  await expect(page.locator('#info-badge')).toBeHidden();
-  await expect(currentDots(page)).toHaveCount(1);
-  await expect(page.locator('#dots button').nth(1)).toHaveAttribute('aria-current', 'true');
+  await expect(page.locator('#info-badge')).toHaveJSProperty('hidden', true);
   await page.locator('body').click({ position: { x: 1, y: 1 } });
   await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('ArrowLeft');
   await expect(title(page)).toHaveText('IBM ServiceExpress SGC Game');
-  await page.click('#prev');
+  await activate(page, '#prev');
   await expect(title(page)).toHaveText('Apple Bobbing');
-  expect(errors).toEqual([]);
-});
-
-test('dots jump to their game', async ({ page }) => {
-  const errors = await open(page);
-  await page.locator('#dots button').nth(3).click();
-  await expect(title(page)).toHaveText('Apple Bobbing');
-  expect(await page.evaluate(() => window.__arcade.state.index)).toBe(3);
-  await expect(page.locator('#dots button').nth(3)).toHaveAttribute('aria-current', 'true');
   expect(errors).toEqual([]);
 });
 
@@ -106,8 +96,6 @@ test('rapid turns stay in sync', async ({ page }) => {
   for (let k = 0; k < 13; k++) await page.keyboard.press('ArrowRight');
   expect(await page.evaluate(() => window.__arcade.state.index)).toBe(3);
   await expect(title(page)).toHaveText('Apple Bobbing');
-  await expect(page.locator('#dots button').nth(3)).toHaveAttribute('aria-current', 'true');
-  await expect(currentDots(page)).toHaveCount(1);
   await page.waitForTimeout(1500);
   // The ring moves only on rendered frames: let one land before reading it.
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
@@ -131,16 +119,16 @@ test('keys are ignored in a text field', async ({ page }) => {
 
 test('step up and back', async ({ page }) => {
   const errors = await open(page);
-  await page.click('#stepup');
+  await activate(page, '#stepup');
   await expect(page.locator('html')).toHaveClass(/\bshot-close\b/);
-  await expect(page.locator('#announce')).toHaveText(/, screen view$/);
-  await expect(page.locator('#back')).toBeVisible();
+  await expect(page.locator('#announce')).toHaveText(/\. Press Enter to play\.$/);
+  await expect(page.locator('#back')).toBeAttached();
   await page.keyboard.press('Escape');
   await expect(page.locator('html')).not.toHaveClass(/\bshot-close\b/);
   await expect(page.locator('#announce')).toHaveText(FIRST);
-  await page.click('#stepup');
+  await activate(page, '#stepup');
   await expect(page.locator('html')).toHaveClass(/\bshot-close\b/);
-  await page.click('#back');
+  await activate(page, '#back');
   await expect(page.locator('html')).not.toHaveClass(/\bshot-close\b/);
   // Enter with focus on the page steps up.
   await page.evaluate(() => document.activeElement?.blur());
@@ -151,18 +139,18 @@ test('step up and back', async ({ page }) => {
 
 test('turn while stepped up stays close', async ({ page }) => {
   const errors = await open(page);
-  await page.click('#stepup');
+  await activate(page, '#stepup');
   await page.keyboard.press('ArrowRight');
   expect(await isClose(page)).toBe(true);
   await expect(title(page)).toHaveText('Mini Golf');
-  await expect(page.locator('#announce')).toHaveText('Mini Golf, screen view');
+  await expect(page.locator('#announce')).toHaveText('Mini Golf. Press Enter to play.');
   expect(errors).toEqual([]);
 });
 
 test('resize while stepped up', async ({ page }) => {
   const errors = await open(page);
   const size = page.viewportSize();
-  await page.click('#stepup');
+  await activate(page, '#stepup');
   await page.setViewportSize({ width: 844, height: 390 });
   await page.waitForTimeout(400);
   expect(await isClose(page)).toBe(true);
@@ -177,10 +165,13 @@ test('play link goes to the game', async ({ page }) => {
   const play = page.locator('#info-play');
   await expect(play).toHaveAttribute('href', /games\/fcm5-brick-build\/$/);
   await expect(play).toHaveText('Play FCM5 Brick Build');
-  await page.locator('#dots button').nth(2).click();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
   await expect(play).toHaveText('Play SGC Halloween');
   await expect(play).toHaveAttribute('href', /games\/safeguarded-copy-halloween\/$/);
-  // Text colour on the cabinet colour passes 4.5:1.
+  // Focused, its chip's text on the chip passes 4.5:1.
+  await page.keyboard.press('Tab');
+  await play.focus();
   const ratio = await play.evaluate((el) => {
     const rgb = (s) => s.match(/\d+(\.\d+)?/g).slice(0, 3).map(Number);
     const lum = ([r, g, b]) => {
@@ -259,24 +250,6 @@ test('drag turns the ring', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-// The strip spans the stage's foot, but only its controls take input: a
-// swipe that starts on the fade between them still turns the ring.
-test('a swipe that starts in the strip turns the ring', async ({ page }) => {
-  const errors = await open(page);
-  const strip = await page.locator('#strip').boundingBox();
-  const width = page.viewportSize().width;
-  // A point on the strip's right edge, level with the dots, off every control.
-  const start = { x: width - 8, y: (await page.locator('#dots').boundingBox()).y + 4 };
-  expect(start.y).toBeGreaterThan(strip.y);
-  expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, start)).toBe('scene');
-  await page.mouse.move(start.x, start.y);
-  await page.mouse.down();
-  await page.mouse.move(start.x - 120, start.y, { steps: 6 });
-  await page.mouse.up();
-  await expect(title(page)).toHaveText('Mini Golf');
-  expect(errors).toEqual([]);
-});
-
 test('one game', async ({ page }) => {
   await page.route(/\/(index\.html)?$/, async (route) => {
     const res = await route.fetch();
@@ -289,9 +262,8 @@ test('one game', async ({ page }) => {
   await expect(page.locator('#games .game')).toHaveCount(1);
   await expect(page.locator('#prev')).toBeHidden();
   await expect(page.locator('#next')).toBeHidden();
-  await expect(page.locator('#dots')).toBeHidden();
   await expect(title(page)).toHaveText(FIRST);
-  await page.click('#stepup');
+  await activate(page, '#stepup');
   await expect(page.locator('html')).toHaveClass(/\bshot-close\b/);
   expect(errors).toEqual([]);
 });
@@ -307,7 +279,10 @@ test('context loss falls back', async ({ page }) => {
   });
   await expect(page.locator('html')).not.toHaveClass(/\bhas-3d\b/);
   await expect(page.locator('#games')).toBeVisible();
+  await expect(page.locator('#games .game').first()).toBeVisible();
   await expect(page.locator('#stage')).toBeHidden();
+  await expect(page.locator('footer')).toBeVisible();
+  await expect(page.locator('footer')).toHaveText('Every game runs entirely in your browser. Scores are saved on this device and are never uploaded.');
   // Keys no longer drive a dead scene.
   await page.keyboard.press('ArrowRight');
   await page.waitForTimeout(200);
@@ -317,42 +292,11 @@ test('context loss falls back', async ({ page }) => {
 
 test('no console errors', async ({ page }) => {
   const errors = await open(page);
-  await page.click('#next');
-  await page.click('#stepup');
+  await activate(page, '#next');
+  await activate(page, '#stepup');
   await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(1000);
-  expect(errors).toEqual([]);
-});
-
-// The front cabinet's screen (CRT glass) as a client-space rect.
-const frontScreenRect = (page) => page.evaluate(() => {
-  const { camera, cabinets } = window.__arcade.debug;
-  const cab = cabinets[window.__arcade.state.index];
-  const { screen, screenSize: { w, h } } = cab.userData;
-  const r = document.getElementById('scene').getBoundingClientRect();
-  camera.updateMatrixWorld();
-  screen.updateWorldMatrix(true, false);
-  const pts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => {
-    const v = screen.position.clone().set(sx * w / 2, sy * h / 2, 0).applyMatrix4(screen.matrixWorld).project(camera);
-    return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height };
-  });
-  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
-  return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
-});
-
-test('close shot: no visible control sits on the screen', async ({ page }) => {
-  const errors = await open(page);
-  await page.click('#stepup');
-  await page.waitForTimeout(1200);
-  const s = await frontScreenRect(page);
-  for (const id of ['#prev', '#next', '#back', '#stepup', '#info-title', '#info-play', '#dots']) {
-    const el = page.locator(id);
-    if (!(await el.isVisible())) continue;
-    const b = await el.boundingBox();
-    const overlaps = b.x < s.right && b.x + b.width > s.left && b.y < s.bottom && b.y + b.height > s.top;
-    expect(overlaps, `${id} overlaps the screen`).toBe(false);
-  }
   expect(errors).toEqual([]);
 });
 
@@ -426,60 +370,33 @@ const closeFrame = (page) => page.evaluate(() => {
   };
 });
 
-const overlap = (a, b) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
-
-// The first screen names the front game and offers Play, in both shots, on
-// laptops and phones; nothing on the stage overlaps, and in the close shot
-// the CRT glass sits clear of the strip and every control.
+// The first screen on laptops and phones: the close shot is framed at eye
+// level with the marquee, both sides and the controls in the canvas, and
+// the CRT is the focus. Nothing scrolls.
 const FIRST_SCREEN = { desktop: [[1280, 800], [1440, 900], [1920, 1080]], phone: [[390, 844], [360, 740], [667, 375], [844, 390]] };
 for (const project of ['desktop', 'phone']) {
   for (const [width, height] of FIRST_SCREEN[project]) {
-    test(`first screen at ${width}x${height}: title and Play in view, close shot framed`, async ({ page }) => {
+    test(`first screen at ${width}x${height}: close shot framed`, async ({ page }) => {
       test.skip(test.info().project.name !== project, `${project} sizes`);
       test.slow(); // a boot and a dolly: slow under software GL on a busy machine
       await page.setViewportSize({ width, height });
       const errors = await open(page);
-      const controls = async (ids) => {
-        expect(await page.evaluate(() => window.scrollY)).toBe(0);
-        const boxes = [];
-        for (const id of ids) {
-          const b = await page.locator(id).boundingBox();
-          expect(b, id).not.toBeNull();
-          expect(b.x, `${id} left`).toBeGreaterThanOrEqual(0);
-          expect(b.y, `${id} top`).toBeGreaterThanOrEqual(0);
-          expect(b.x + b.width, `${id} right`).toBeLessThanOrEqual(width);
-          expect(b.y + b.height, `${id} bottom`).toBeLessThanOrEqual(height);
-          boxes.push([id, b]);
-        }
-        for (let a = 0; a < boxes.length; a++) {
-          for (let b = a + 1; b < boxes.length; b++) {
-            expect(overlap(boxes[a][1], boxes[b][1]), `${boxes[a][0]} overlaps ${boxes[b][0]}`).toBe(false);
-          }
-        }
-        return Object.fromEntries(boxes);
-      };
-      await controls(['#info-title', '#info-play', '#stepup', '#dots', '#prev', '#next']);
-      await page.click('#stepup');
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      await activate(page, '#stepup');
       await expect(page.locator('html')).toHaveClass(/\bshot-close\b/);
       await page.waitForTimeout(1000);
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
-      const box = await controls(['#info-title', '#info-play', '#dots', '#prev', '#next', '#back']);
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
       const f = await closeFrame(page);
-      const strip = await page.locator('#strip').boundingBox();
       // Eye level: the camera looks at most slightly down.
       expect(Math.abs(f.pitch)).toBeLessThanOrEqual(0.12);
-      // The glass is above the strip and clear of every control.
+      // The glass, the marquee's top edge, both side edges and the controls are in the canvas.
       expect(f.glass.top).toBeGreaterThanOrEqual(f.canvas.top);
-      expect(f.glass.bottom).toBeLessThanOrEqual(strip.y);
-      const glass = { x: f.glass.left, y: f.glass.top, width: f.glass.right - f.glass.left, height: f.glass.bottom - f.glass.top };
-      for (const [id, b] of Object.entries(box)) expect(overlap(b, glass), `${id} over the CRT`).toBe(false);
-      // The marquee's top edge, both side edges and the controls are in the canvas.
+      expect(f.glass.bottom).toBeLessThanOrEqual(f.canvas.bottom);
       const inCanvas = (p) => p.z < 1 && p.x >= f.canvas.left && p.x <= f.canvas.right && p.y >= f.canvas.top && p.y <= f.canvas.bottom;
       for (const p of f.marqueeTop) expect(inCanvas(p), 'marquee top edge').toBe(true);
       for (const p of f.sides) expect(inCanvas(p), 'cabinet side edge').toBe(true);
       for (const p of f.controls) expect(inCanvas(p), 'joystick or button').toBe(true);
-      // The controls sit above the strip's words and buttons.
-      for (const p of f.controls) expect(p.y).toBeLessThan(box['#info-title'].y);
       // The CRT is still the focus.
       expect((f.glass.right - f.glass.left) / width).toBeGreaterThanOrEqual(width < height ? 0.55 : width / height > 2 ? 0.16 : 0.2);
       expect(errors).toEqual([]);
@@ -491,8 +408,11 @@ const frames = (page) => page.evaluate(() => window.__arcade.debug.frames);
 
 test('render loop idles while the stage is off screen', async ({ page }) => {
   const errors = await open(page);
-  // Room to scroll the stage right out of view.
+  // Room to scroll the stage right out of view (the page itself does not
+  // scroll with 3D up: lift that for the test).
   await page.evaluate(() => {
+    document.documentElement.style.overflow = 'visible';
+    document.body.style.overflow = 'visible';
     const pad = document.createElement('div');
     pad.style.height = '3000px';
     document.body.append(pad);
@@ -532,7 +452,7 @@ test('reduced motion renders on demand only', async ({ page }) => {
   expect(f0).toBeGreaterThan(0);
   await page.waitForTimeout(1000);
   expect(await frames(page)).toBe(f0);
-  await page.click('#next');
+  await activate(page, '#next');
   await expect(title(page)).toHaveText('Mini Golf');
   await expect.poll(() => frames(page), { timeout: 5000 }).toBeGreaterThan(f0);
   const f1 = await frames(page);
@@ -551,7 +471,9 @@ test('stage controls are hidden while the scene loads', async ({ page }) => {
   for (const id of ['#prev', '#next', '#stepup', '#back']) await expect(page.locator(id)).toBeHidden();
   release();
   await page.waitForFunction(() => window.__arcade?.ready === true, null, { timeout: 10000 });
-  await expect(page.locator('#stepup')).toBeVisible();
+  // Ready: in the tab order (focusable, not display: none).
+  await page.locator('#stepup').focus();
+  expect(await page.evaluate(() => document.activeElement.id)).toBe('stepup');
 });
 
 // --- Cabinet controls in the close shot ------------------------------------
@@ -560,14 +482,12 @@ for (const part of ['start', 'screen', 'coin']) {
   test(`${part} launches the front game`, async ({ page }) => {
     const errors = await open(page);
     const games = trapGames(page);
-    await page.locator('#dots button').nth(1).click();
+    await page.keyboard.press('ArrowRight');
     await stepUpAndSettle(page);
     if (part === 'coin') {
       // The coin door sits below the close shot's frame on landscape screens
-      // (Jack's eye-level framing); on a phone it is in frame, under the
-      // page's strip until Task 3 hides it.
+      // (Jack's eye-level framing); on a phone it is in frame.
       test.skip(test.info().project.name !== 'phone', 'coin slot is in frame on a phone');
-      await page.locator('#strip').evaluate((el) => { el.style.visibility = 'hidden'; });
     }
     const p = await partPoint(page, part);
     expect(await page.evaluate(({ x, y }) => window.__arcade.pickControl(x, y), p)).toBe('play');
@@ -603,7 +523,7 @@ test('stick right moves to the next game, stick left wraps back, both stay close
   expect(await page.evaluate(() => window.__arcade.lastAction)).toBe('next');
   expect(await isClose(page)).toBe(true);
   await expect(title(page)).toHaveText('Mini Golf');
-  await expect(page.locator('#announce')).toHaveText('Mini Golf, screen view');
+  await expect(page.locator('#announce')).toHaveText('Mini Golf. Press Enter to play.');
   await settle(page);
   // The marquee in front is the new game's.
   expect(await page.evaluate(() => window.__arcade.frontIndex())).toBe(1);
@@ -614,7 +534,7 @@ test('stick right moves to the next game, stick left wraps back, both stay close
   expect(await page.evaluate(() => window.__arcade.lastAction)).toBe('prev');
   expect(await page.evaluate(() => window.__arcade.state.index)).toBe(4);
   expect(await isClose(page)).toBe(true);
-  await expect(page.locator('#announce')).toHaveText(/, screen view$/);
+  await expect(page.locator('#announce')).toHaveText(/\. Press Enter to play\.$/);
   expect(errors).toEqual([]);
 });
 
@@ -630,7 +550,7 @@ test('rapid joystick moves stay in sync', async ({ page }) => {
   expect(await page.evaluate(() => window.__arcade.state.index)).toBe(3);
   expect(await isClose(page)).toBe(true);
   await expect(title(page)).toHaveText('Apple Bobbing');
-  await expect(page.locator('#announce')).toHaveText('Apple Bobbing, screen view');
+  await expect(page.locator('#announce')).toHaveText('Apple Bobbing. Press Enter to play.');
   await page.waitForTimeout(1500);
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
   expect(await page.evaluate(() => window.__arcade.frontIndex())).toBe(3);
@@ -788,4 +708,195 @@ test('the screen corner nearest the stick picks play', async ({ page }) => {
   });
   expect(await page.evaluate(({ x, y }) => window.__arcade.pickControl(x, y), c)).toBe('play');
   expect(errors).toEqual([]);
+});
+
+// --- No visible page chrome over or under the scene (Task 3) ---------------
+
+// Elements carrying text, links, buttons or pictures that a sighted visitor
+// would see: a real box, and no ancestor (or itself) hidden or clipped away
+// the visually-hidden way. The canvas is the scene, not chrome.
+const shownChrome = (page) => page.evaluate(() => {
+  const gone = (el) => {
+    for (let e = el; e; e = e.parentElement) {
+      const cs = getComputedStyle(e);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0 || cs.clipPath === 'inset(50%)') return true;
+    }
+    return false;
+  };
+  const out = [];
+  for (const el of document.body.querySelectorAll('*')) {
+    if (el.id === 'scene') continue;
+    const own = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) || el.matches('button, a, img, svg');
+    if (!own) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width * r.height <= 1 || gone(el)) continue;
+    out.push(el.id || el.className?.baseVal || el.className || el.tagName);
+  }
+  return out;
+});
+
+test('no visible page text or buttons over or under the stage, and no scroll', async ({ page }) => {
+  const errors = await open(page);
+  await page.evaluate(() => document.activeElement?.blur());
+  expect(await shownChrome(page)).toEqual([]);
+  const noScroll = async () => {
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(page.viewportSize().height);
+    await page.mouse.move(200, 200);
+    await page.mouse.wheel(0, 600);
+    await page.waitForTimeout(200);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  };
+  await noScroll();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('html')).toHaveClass(/\bshot-close\b/);
+  await settle(page);
+  expect(await shownChrome(page)).toEqual([]);
+  await noScroll();
+  expect(errors).toEqual([]);
+});
+
+// The focused element's box, whether it shows a focus ring, and its centre.
+const focusChip = (page) => page.evaluate(() => {
+  const el = document.activeElement;
+  const r = el.getBoundingClientRect();
+  const cs = getComputedStyle(el);
+  return {
+    id: el.id || (el.matches('.game-link') ? `game:${el.closest('.game').dataset.slug}` : el.tagName),
+    text: el.innerText.trim().replace(/\s+/g, ' '),
+    area: r.width * r.height,
+    inView: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+    ring: cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) >= 2,
+    cx: r.left + r.width / 2, cy: r.top + r.height / 2, left: r.left, right: r.right, top: r.top, bottom: r.bottom,
+  };
+});
+
+// Tabs until `id` has focus (at most 20 presses) and returns its chip.
+async function tabTo(page, id) {
+  for (let k = 0; k < 20; k++) {
+    await page.keyboard.press('Tab');
+    const c = await focusChip(page);
+    if (c.id === id) return c;
+  }
+  throw new Error(`Tab never reached ${id}`);
+}
+
+// A focus chip sits near a client point: its nearest edge within `px`.
+const near = (c, p, px = 90) => Math.max(c.left - p.x, p.x - c.right, 0) ** 2 + Math.max(c.top - p.y, p.y - c.bottom, 0) ** 2 <= px * px;
+
+test('keyboard reaches every control with visible focus', async ({ page }) => {
+  const errors = await open(page);
+  const games = trapGames(page);
+  await settle(page);
+  // Ring shot: previous, next, step up and play, each a labelled chip in view.
+  const ring = {};
+  for (const id of ['prev', 'next', 'info-play', 'stepup']) {
+    await page.evaluate(() => document.activeElement?.blur());
+    const c = await tabTo(page, id);
+    expect(c.area, id).toBeGreaterThan(200);
+    expect(c.inView, `${id} in view`).toBe(true);
+    expect(c.ring, `${id} focus ring`).toBe(true);
+    expect(c.text.length, `${id} label`).toBeGreaterThan(1);
+    ring[id] = c;
+  }
+  expect(ring.prev.cx).toBeLessThan(ring.next.cx);
+  // Enter on Step up steps up and leaves focus on Play, so Enter plays next.
+  await page.evaluate(() => document.activeElement?.blur());
+  await tabTo(page, 'stepup');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('html')).toHaveClass(/\bshot-close\b/);
+  await settle(page);
+  let c = await focusChip(page);
+  expect(c.id).toBe('info-play');
+  expect(c.area).toBeGreaterThan(200);
+  expect(near(c, await partPoint(page, 'start')), 'Play chip by START').toBe(true);
+  // Close shot: back by BACK, previous and next by the stick.
+  const stick = await partPoint(page, 'stick');
+  for (const [id, part] of [['back', 'back'], ['prev', 'stick'], ['next', 'stick']]) {
+    await page.evaluate(() => document.activeElement?.blur());
+    c = await tabTo(page, id);
+    expect(c.area, id).toBeGreaterThan(200);
+    expect(c.inView, `${id} in view`).toBe(true);
+    expect(c.ring, `${id} focus ring`).toBe(true);
+    expect(near(c, await partPoint(page, part)), `${id} chip by its control`).toBe(true);
+    if (id === 'prev') expect(c.cx).toBeLessThan(stick.x);
+    if (id === 'next') expect(c.cx).toBeGreaterThan(stick.x);
+  }
+  // Keys with focus on the page: arrows turn, Escape backs out, Space steps
+  // up, and Enter (or Space) in the close shot plays.
+  // (Tabbing past the game list turned the ring: start from where it is.)
+  await page.evaluate(() => document.activeElement?.blur());
+  const i0 = await page.evaluate(() => window.__arcade.state.index);
+  await page.keyboard.press('ArrowRight');
+  expect(await page.evaluate(() => window.__arcade.state.index)).toBe((i0 + 1) % 5);
+  await page.keyboard.press('ArrowLeft');
+  expect(await page.evaluate(() => window.__arcade.state.index)).toBe(i0);
+  await page.keyboard.press('Escape');
+  expect(await isClose(page)).toBe(false);
+  await page.keyboard.press(' ');
+  expect(await isClose(page)).toBe(true);
+  await settle(page);
+  expect(games.urls).toEqual([]);
+  const want = new URL(`games/${await slugOf(page, i0)}/`, page.url()).href;
+  await page.keyboard.press('Enter');
+  await page.waitForURL(want, { timeout: 5000 });
+  expect(games.urls).toEqual([want]);
+  expect(errors).toEqual([]);
+});
+
+test('Space in the close shot plays', async ({ page }) => {
+  await open(page);
+  const games = trapGames(page);
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('Enter');
+  await settle(page);
+  const want = new URL(`games/${await slugOf(page, 0)}/`, page.url()).href;
+  await page.keyboard.press(' ');
+  await page.waitForURL(want, { timeout: 5000 });
+  expect(games.urls).toEqual([want]);
+});
+
+test('screen readers get the game list as links, and the live region names the front game', async ({ page }) => {
+  const errors = await open(page);
+  for (const slug of ['fcm5-brick-build', 'mini-golf', 'safeguarded-copy-halloween', 'apple-bobbing', 'safeguarded-copy']) {
+    await expect(page.locator(`#games a.game-link[href="games/${slug}/"]`)).toHaveCount(1);
+  }
+  // In the accessibility tree (not display: none or aria-hidden).
+  await expect(page.getByRole('link', { name: /FCM5 Brick Build/ }).first()).toBeAttached();
+  expect(await page.getByRole('link').count()).toBeGreaterThanOrEqual(5);
+  await expect(page.locator('#announce')).toHaveText(FIRST);
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#announce')).toHaveText('Mini Golf');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#announce')).toHaveText('Mini Golf. Press Enter to play.');
+  // Tabbing to a game in the list turns the ring to it, with its chip in view.
+  await page.evaluate(() => document.activeElement?.blur());
+  const c = await tabTo(page, 'game:apple-bobbing');
+  expect(await page.evaluate(() => window.__arcade.state.index)).toBe(3);
+  expect(c.area).toBeGreaterThan(200);
+  expect(c.inView).toBe(true);
+  expect(c.ring).toBe(true);
+  expect(c.text).toContain('Apple Bobbing');
+  expect(c.text).not.toContain('cauldron');
+  expect(errors).toEqual([]);
+});
+
+// Hovering the coin slot used to leave it as the last pick, so a later
+// Enter pressed the coin slot instead of START.
+test('a hover does not steer a later key press', async ({ page }) => {
+  test.skip(test.info().project.name !== 'phone', 'the coin slot is in frame on a phone');
+  await open(page);
+  trapGames(page);
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('Enter');
+  await settle(page);
+  const coin = await partPoint(page, 'coin');
+  expect(await page.evaluate(({ x, y }) => window.__arcade.pickControl(x, y), coin)).toBe('play');
+  await page.evaluate(() => window.__arcade.pickControl(-10, -10)); // forget the test's own pick
+  await page.mouse.move(coin.x, coin.y);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+  const rest = await page.evaluate(() => window.__arcade.debug.cabinets[0].userData.controls.start.position.z);
+  await page.keyboard.press('Enter');
+  await expect.poll(() => page.evaluate(() => window.__arcade.debug.cabinets[0].userData.controls.start.position.z)).toBeLessThan(rest);
+  expect(await page.evaluate(() => window.__arcade.debug.cabinets[0].userData.coinBoost ?? 0)).toBe(0);
 });

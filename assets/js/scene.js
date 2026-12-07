@@ -699,7 +699,9 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     }
   }
   const pivot = new THREE.Vector3();
-  function pickControl(clientX, clientY) {
+  // remember: false (a hover) leaves no pick behind for the next press, so
+  // a key press after hovering the coin slot still moves START.
+  function pickControl(clientX, clientY, { remember = true } = {}) {
     lastPick = null;
     // Not until the step-up dolly has landed: the second tap of a habitual
     // double-tap to step up must not press whatever it lands on (the screen
@@ -724,8 +726,33 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
       const r = canvas.getBoundingClientRect();
       result = clientX < r.left + ((pivot.x + 1) / 2) * r.width ? 'prev' : 'next';
     }
-    lastPick = { cab, part, action: result };
+    if (remember) lastPick = { cab, part, action: result };
     return result;
+  }
+
+  // A spot on the front cabinet (or the STEP UP decal) as a client point,
+  // where the page shows a focused control's chip: 'start', 'back', 'stick',
+  // 'screen' (the glass's lower edge), 'side-left' and 'side-right' (beside
+  // the cabinet at screen height) or 'decal'. Where the ring and camera are
+  // now, so a chip follows the turn and the dolly.
+  const spotV = new THREE.Vector3();
+  function anchor(spot) {
+    const r = canvas.getBoundingClientRect();
+    const cab = cabinets[frontIndex], u = cab.userData;
+    camera.updateMatrixWorld();
+    ring.updateMatrixWorld(true);
+    const v = spotV.set(0, 0, 0);
+    if (spot === 'start' || spot === 'back') u.controls[spot].localToWorld(v);
+    else if (spot === 'stick') u.framePoints[0].localToWorld(v);
+    else if (spot === 'screen') u.screen.localToWorld(v.set(0, -u.screenSize.h / 2, 0));
+    else if (spot === 'side-left' || spot === 'side-right') {
+      cab.localToWorld(v.set((spot === 'side-left' ? -1 : 1) * (CABINET.width / 2 + 0.04), 1.3, 0));
+    } else if (spot === 'decal') {
+      decal.updateWorldMatrix(true, false);
+      decal.localToWorld(v);
+    } else return null;
+    v.project(camera);
+    return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
   }
 
   return {
@@ -735,6 +762,7 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     // 'play' (START, the screen, the coin slot), 'back', 'prev' or 'next' (the
     // stick's left or right half), else null.
     pickControl,
+    anchor,
     // Close shot: whether a client point lands on the front cabinet at all.
     hitsFront: (clientX, clientY) => frontHit(clientX, clientY) !== null,
     // Feedback for an action on the front cabinet: START (or the coin slot,

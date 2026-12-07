@@ -1,8 +1,10 @@
 // Arcade home page: boots the 3D cabinet carousel over the generated game list
-// and wires its controls, info panel and live region. Any failure (no import
-// maps, no WebGL, no games, a boot error, a lost context) leaves the list as
-// the page.
-import { readGames, playTextColor } from './data.js';
+// and wires its controls and live region. With the scene up the page's own
+// text and buttons are visually hidden (screen readers and the keyboard still
+// have them); a focused one shows as a chip by its cabinet control. Any
+// failure (no import maps, no WebGL, no games, a boot error, a lost context)
+// leaves the list as the page.
+import { readGames } from './data.js';
 import { initialState, turn, goTo, stepUp, back } from './carousel-state.js';
 
 const root = document.documentElement;
@@ -12,6 +14,7 @@ const $ = (id) => document.getElementById(id);
 const DRAG_PX = 40;   // horizontal travel that counts as a swipe
 const TAP_PX = 10;    // more travel than this is not a tap
 const LAUNCH_MS = 160; // a launch waits this long, so the press shows first
+const PORTRAIT_FOOT = 0.26; // share of a portrait canvas kept below the framed shots
 
 window.__arcade = { ready: false, state: null, lastAction: null, frontIndex: () => null, pickAt: () => null };
 
@@ -71,7 +74,14 @@ async function boot() {
   const on = (target, type, fn, opts = {}) => target.addEventListener(type, fn, { ...opts, signal: controller.signal });
   let state = initialState(games.length);
   let alive = true;
-  const observer = new ResizeObserver(() => { if (alive) relayout(); });
+  const observer = new ResizeObserver(() => { if (alive) layout(); });
+  // Portrait screens have height to spare: the shots are framed a little
+  // above the canvas's foot, so the close shot keeps the coin door (a play
+  // control too) in view under the control panel. Landscape uses it all.
+  function layout() {
+    scene.setReserve(stage.clientWidth < stage.clientHeight ? PORTRAIT_FOOT : 0);
+    scene.resize();
+  }
 
   function shutdown(reason) {
     if (!alive) return;
@@ -86,24 +96,15 @@ async function boot() {
   // --- DOM pieces ------------------------------------------------------------
 
   const els = {
-    prev: $('prev'), next: $('next'), stepup: $('stepup'), back: $('back'), dots: $('dots'),
+    prev: $('prev'), next: $('next'), stepup: $('stepup'), back: $('back'),
     title: $('info-title'), badge: $('info-badge'), blurb: $('info-blurb'),
     controls: $('info-controls'), tags: $('info-tags'), play: $('info-play'),
-    strip: $('strip'), announce: $('announce'),
+    announce: $('announce'),
   };
+  const gameLinks = [...$('games').querySelectorAll('.game-link')];
 
-  const dots = games.map((g, i) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'dot';
-    b.setAttribute('aria-label', `Show ${g.title}`);
-    b.style.setProperty('--dot', g.cabinet);
-    on(b, 'click', () => apply(goTo(state, i)));
-    return b;
-  });
-  els.dots.replaceChildren(...dots);
   const single = games.length < 2;
-  for (const el of [els.prev, els.next, els.dots]) el.hidden = single;
+  for (const el of [els.prev, els.next]) el.hidden = single;
 
   function renderInfo(g) {
     els.title.textContent = g.title;
@@ -126,29 +127,6 @@ async function boot() {
     els.tags.hidden = !g.tags.length;
     els.play.href = g.href;
     els.play.textContent = `Play ${g.marquee}`;
-    els.play.style.background = g.cabinet;
-    els.play.style.color = playTextColor(g.cabinet);
-  }
-
-  // The strip over the stage's foot holds the tallest title's height, so it
-  // does not jump as the ring turns, and the scene frames the ring and the
-  // CRT in the part of the canvas above it.
-  function relayout() {
-    const { strip, title, badge, play } = els;
-    const kept = [title.textContent, badge.hidden, play.textContent];
-    strip.style.minHeight = '';
-    let tallest = 0;
-    for (const g of games) {
-      title.textContent = g.title;
-      badge.hidden = false;
-      play.textContent = `Play ${g.marquee}`;
-      tallest = Math.max(tallest, strip.offsetHeight);
-    }
-    [title.textContent, badge.hidden, play.textContent] = kept;
-    strip.style.minHeight = `${tallest}px`;
-    stage.style.setProperty('--strip-h', `${tallest}px`);
-    scene.setReserve(tallest / (stage.clientHeight || 1));
-    scene.resize();
   }
 
   // --- State changes ---------------------------------------------------------
@@ -164,16 +142,14 @@ async function boot() {
     root.classList.toggle('shot-close', close);
     const g = games[state.index];
     renderInfo(g);
-    dots.forEach((d, i) => {
-      if (i === state.index) d.setAttribute('aria-current', 'true');
-      else d.removeAttribute('aria-current');
-    });
-    els.announce.textContent = close ? `${g.title}, screen view` : g.title;
-    // Step up and Back swap places: keep keyboard focus on the visible one.
+    els.announce.textContent = close ? `${g.title}. Press Enter to play.` : g.title;
+    // Step up and Back come and go with the shot: Step up hands focus to
+    // Play (so Enter plays next, as the announcement says), Back to Step up.
     if (prevShot !== state.shot) {
-      if (focused === els.stepup && close) els.back.focus();
+      if (focused === els.stepup && close) els.play.focus();
       if (focused === els.back && !close) els.stepup.focus();
     }
+    if (hoverAt && !hoverFrame) hoverFrame = requestAnimationFrame(updateCursor);
   }
 
   // --- Controls --------------------------------------------------------------
@@ -193,16 +169,18 @@ async function boot() {
       if (single) return;
       e.preventDefault();
       apply(turn(state, e.key === 'ArrowRight' ? 1 : -1));
-    } else if (e.key === 'Enter' && onPage && state.shot === 'ring') {
+    } else if ((e.key === 'Enter' || e.key === ' ') && onPage) {
+      // Always START (or step up): never whatever the mouse last hovered.
       e.preventDefault();
-      apply(stepUp(state));
+      if (e.repeat) return;
+      if (state.shot === 'ring') apply(stepUp(state));
+      else act('play');
     } else if (e.key === 'Escape' && state.shot === 'close') {
       apply(back(state));
     }
   });
 
-  // Taps and horizontal drags on the canvas. touch-action: pan-y (CSS) leaves
-  // vertical scrolling to the browser.
+  // Taps and horizontal drags on the canvas.
   let press = null;
   on(canvas, 'pointerdown', (e) => {
     if (e.button !== 0 || !e.isPrimary) return;
@@ -270,9 +248,56 @@ async function boot() {
     hoverFrame = 0;
     if (!alive || !hoverAt) return;
     const { x, y } = hoverAt;
-    const live = state.shot === 'close' ? scene.pickControl(x, y) !== null : scene.pickAt(x, y) !== null;
+    const live = state.shot === 'close' ? scene.pickControl(x, y, { remember: false }) !== null : scene.pickAt(x, y) !== null;
     canvas.style.cursor = live ? 'pointer' : '';
   }
+
+  // Focus chips: a focused control shows by the cabinet control it matches
+  // (CSS draws it from --chip-x, --chip-y and data-chip), followed each frame
+  // while it has focus, so it tracks the turn and the dolly.
+  function chipSpot(el) {
+    const close = state.shot === 'close';
+    if (el === els.prev) return close ? ['stick', 'left'] : ['side-left', 'left'];
+    if (el === els.next) return close ? ['stick', 'right'] : ['side-right', 'right'];
+    if (el === els.back) return ['back', 'above'];
+    if (el === els.stepup) return ['decal', 'above'];
+    if (el === els.play) return close ? ['start', 'above'] : ['screen', 'above'];
+    if (gameLinks.includes(el)) return close ? ['start', 'above'] : ['screen', 'above'];
+    return null;
+  }
+  let chipFrame = 0;
+  function placeChip() {
+    chipFrame = 0;
+    const el = document.activeElement;
+    const spot = alive && el && chipSpot(el);
+    if (!spot) return;
+    const p = scene.anchor(spot[0]);
+    if (p) {
+      el.dataset.chip = spot[1];
+      el.style.setProperty('--chip-x', `${p.x}px`);
+      el.style.setProperty('--chip-y', `${p.y}px`);
+      // Keep the whole chip on screen.
+      const r = el.getBoundingClientRect(), m = 8;
+      const dx = Math.max(m - r.left, 0) - Math.max(r.right - (innerWidth - m), 0);
+      const dy = Math.max(m - r.top, 0) - Math.max(r.bottom - (innerHeight - m), 0);
+      if (dx || dy) {
+        el.style.setProperty('--chip-x', `${p.x + dx}px`);
+        el.style.setProperty('--chip-y', `${p.y + dy}px`);
+      }
+    }
+    chipFrame = requestAnimationFrame(placeChip);
+  }
+  on(document, 'focusin', (e) => {
+    if (!chipSpot(e.target)) return;
+    // A game in the list comes round to the front when it gets focus.
+    const i = gameLinks.indexOf(e.target);
+    if (i >= 0 && i !== state.index) apply(goTo(state, i));
+    if (!chipFrame) placeChip();
+  });
+  on(document, 'focusout', () => {
+    cancelAnimationFrame(chipFrame);
+    chipFrame = 0;
+  });
 
   // --- Ready -----------------------------------------------------------------
 
@@ -280,10 +305,8 @@ async function boot() {
   root.classList.add('has-3d');
   root.classList.remove('loading-3d');
   loading.hidden = true;
-  relayout();
+  layout();
   apply(state);
-  // Rubik may land after boot and change the strip's height.
-  document.fonts?.ready.then(() => { if (alive) relayout(); });
   Object.assign(window.__arcade, {
     ready: true,
     frontIndex() {

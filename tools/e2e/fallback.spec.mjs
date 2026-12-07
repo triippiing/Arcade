@@ -37,6 +37,7 @@ test('page title, hidden h1 and footer', async ({ page }) => {
   const h1 = await page.locator('h1').boundingBox();
   expect(h1.width * h1.height).toBeLessThanOrEqual(1);
   await expect(page.locator('header, .lede, .status')).toHaveCount(0);
+  await expect(page.locator('footer')).toBeVisible();
   await expect(page.locator('footer')).toHaveText(FOOTER);
   // The list starts near the top of the page.
   const first = await page.locator('#games .game').first().boundingBox();

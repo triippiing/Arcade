@@ -56,17 +56,34 @@ vendored and minified in `assets/vendor/three/` (see
 licence and how the files were made). There is no bundler and no CDN: the page
 loads it through an import map.
 
-The scene fills the first screen edge to edge. Over its foot, on a dark
-fade, sit the dots, the front game's title and New badge, its Play link and
-Step up; the blurb, controls and tags are in the panel below, a scroll away.
-The page has no visible header: the tab title and a visually hidden `h1` say
-Arcade. Step up takes you to eye level with the cabinet, framing the whole
-marquee, the screen and the joystick and buttons.
+The scene is the whole page: it fills the screen edge to edge and nothing
+scrolls. There is no visible HTML text or button over or under it; every word
+and control is on the cabinets. Each screen runs an attract mode, cycling the
+game's picture and a HOW TO PLAY page (title, New badge, blurb, controls and
+PRESS START).
+
+- In the ring: swipe or drag to turn it, tap a side cabinet to bring it round,
+  and tap the front cabinet (it stands on a lit STEP UP decal) to step up to
+  eye level with it.
+- Stepped up: START, the screen or the coin slot plays the game, BACK returns
+  to the ring, and the joystick's left and right move to the previous or next
+  game without leaving the close shot.
+- Keyboard: Left and Right turn the ring (or move along it when stepped up),
+  Enter or Space steps up and then plays, and Escape goes back.
+
+The page's own text stays in the DOM for screen readers, visually hidden: the
+tab title and an `h1` say Arcade, the game list is there as real links, and a
+live region names the front game (and, stepped up, says "Press Enter to
+play."). Tab reaches Previous, Next, Play, Step up and Back, and each shows,
+while focused, as a small labelled chip by the matching cabinet control.
+Tabbing into the game list turns the ring to each game in turn.
 
 With reduced motion turned on in the system settings the 3D scene stays, but
 turns and the step up to a screen cut straight to their end instead of
 animating, and the screen does not flicker. Without WebGL 2 or import maps, or
-if the scene fails to start, the page shows the generated game list instead.
+if the scene fails to start or loses its WebGL context, the page shows the
+generated game list instead, with the footer line about scores staying on
+the device.
 
 ## Tests
 

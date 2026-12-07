@@ -18,6 +18,9 @@ async function boot(page) {
 
 const settle = (page) => page.waitForTimeout(1800);
 
+// The page's buttons are visually hidden with 3D up: activate them directly.
+const click = (page, id) => page.locator(id).evaluate((el) => el.click());
+
 test.describe('@capture', () => {
   test.beforeAll(() => mkdirSync(OUT, { recursive: true }));
 
@@ -32,13 +35,14 @@ test.describe('@capture', () => {
       const page = await ctx.newPage();
       await boot(page);
       for (const [name, index] of GAMES) {
-        await page.locator('#dots button').nth(index).click();
+        await page.evaluate((i) => document.querySelectorAll('#games .game-link')[i].focus(), index);
+        await page.evaluate(() => document.activeElement.blur());
         await settle(page);
         await page.screenshot({ path: join(OUT, `arcade-ring-${size}-${name}.png`) });
-        await page.click('#stepup');
+        await click(page, '#stepup');
         await settle(page);
         await page.screenshot({ path: join(OUT, `arcade-close-${size}-${name}.png`) });
-        await page.click('#back');
+        await click(page, '#back');
         await settle(page);
       }
       await ctx.close();
@@ -56,11 +60,11 @@ test.describe('@capture', () => {
     // Keep-from marker: everything before this is loading and gets trimmed.
     const keepFrom = (Date.now() - t0) / 1000;
     await page.waitForTimeout(1000);
-    await page.click('#next'); await page.waitForTimeout(1600);
-    await page.click('#next'); await page.waitForTimeout(1600);
-    await page.click('#dots button:nth-child(1)'); await page.waitForTimeout(1800);
-    await page.click('#stepup'); await page.waitForTimeout(2000);
-    await page.click('#back'); await page.waitForTimeout(1500);
+    await page.keyboard.press('ArrowRight'); await page.waitForTimeout(1600);
+    await page.keyboard.press('ArrowRight'); await page.waitForTimeout(1600);
+    await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft'); await page.waitForTimeout(1800);
+    await page.keyboard.press('Enter'); await page.waitForTimeout(2000);
+    await page.keyboard.press('Escape'); await page.waitForTimeout(1500);
     const video = page.video();
     await ctx.close();
     renameSync(await video.path(), join(OUT, 'previs-raw.webm'));

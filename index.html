@@ -21,21 +21,18 @@
     <div class="stage-nav">
       <button class="nav-btn" id="prev" type="button" aria-label="Previous cabinet">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 5l-7 7 7 7"/></svg>
+        <span class="chip-label">Previous</span>
       </button>
-      <button class="nav-btn nav-wide" id="back" type="button" aria-label="Back to the carousel">Back</button>
+      <button class="nav-btn" id="back" type="button" aria-label="Back to the carousel">Back</button>
       <button class="nav-btn" id="next" type="button" aria-label="Next cabinet">
+        <span class="chip-label">Next</span>
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 5l7 7-7 7"/></svg>
       </button>
     </div>
     <div class="strip" id="strip">
-      <div class="dots" id="dots"></div>
-      <div class="strip-row">
-        <h2 class="strip-title"><span id="info-title"></span> <span class="badge" id="info-badge" hidden>New</span></h2>
-        <div class="strip-actions">
-          <a class="play" id="info-play" href="#games">Play</a>
-          <button class="nav-btn nav-wide" id="stepup" type="button" aria-label="Step up to the screen">Step up</button>
-        </div>
-      </div>
+      <h2 class="strip-title"><span id="info-title"></span> <span class="badge" id="info-badge" hidden>New</span></h2>
+      <a class="play" id="info-play" href="#games">Play</a>
+      <button class="nav-btn" id="stepup" type="button" aria-label="Step up to the screen">Step up</button>
     </div>
   </section>
 

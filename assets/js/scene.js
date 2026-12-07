@@ -502,7 +502,7 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
   }
 
   // Attract mode: null cycles; 'cover' or 'howto' holds every CRT on that page.
-  let forcedPage = null;
+  let forcedPage = null, forcedSub = 0;
   const tint = new THREE.Color();
   function update(now) {
     // Ring.
@@ -553,7 +553,7 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
       cab.userData.setPower(power);
       cab.userData.screen.material.uniforms.uFocus.value = camAnim.blend * Math.max(0, 1 - d);
       const a = attractAt(i, t, { reducedMotion, forced: forcedPage, pages: cab.userData.attract.howtoPages });
-      cab.userData.attract.set(a.page, a.sub, a.roll);
+      cab.userData.attract.set(a.page, forcedPage ? forcedSub : a.sub, a.roll);
       cab.userData.tick(t);
     });
   }
@@ -650,13 +650,15 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     },
     // Test-only. frames counts renders, so tests can see the loop idle.
     // attract(i) is cabinet i's page as last drawn; setAttract('cover' |
-    // 'howto') holds every CRT on a page (null resumes the cycle), for
-    // deterministic stills and tests.
+    // 'howto', sub) holds every CRT on a page (how-to page `sub`, from 0;
+    // clamped per cabinet; null resumes the cycle), for deterministic stills
+    // and tests.
     debug: {
       scene, camera, ring, cabinets, renderer, lamp, get frames() { return frames; },
       attract: (i) => cabinets[i]?.userData.attract.page ?? null,
-      setAttract(page) {
+      setAttract(page, sub = 0) {
         forcedPage = page === 'cover' || page === 'howto' ? page : null;
+        forcedSub = Math.max(0, Math.floor(Number(sub) || 0));
         update(performance.now());
         armAttract();
         if (reducedMotion) requestRender();

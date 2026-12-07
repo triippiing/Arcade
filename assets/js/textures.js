@@ -443,26 +443,31 @@ export function drawHowToCard(game = {}) {
 // Attract mode's HOW TO PLAY pages for a game's CRT, 4:3 like the screen and
 // read through the CRT shader (scan lines, curvature, glow). Dark tube in the
 // cabinet colour; HOW TO PLAY in Bungee in a light tint of it; the title and
-// the New badge; the body in Rubik; PRESS START at the foot. The blurb and
-// the controls line share one page when both fit at BODY_MIN or more (the
-// largest size that fits); otherwise the blurb gets page 1 and the controls
-// page 2, so nothing is cut. A part too long for a page on its own at
-// BODY_MIN is cut at a word with an ellipsis (truncated). Text keeps inside a
-// safe area clear of the tube's curved, darker edge. BODY_MIN keeps the body
-// at 6 CSS px cap height or more in the smallest phone's close shot.
-// Returns one or two textures; userData.capHeightPx is the body's cap height
-// in texels.
-const SCREEN_PAGE = { w: 768, h: 576, body: [38, 34] };
+// the New badge; the body (the blurb, then the controls line) in Rubik;
+// PRESS START at the foot. The body is set at the largest size from BODY_MAX
+// down to BODY_MIN that fits one page. If even BODY_MIN does not, it runs on
+// over as many pages as it needs ("HOW TO PLAY 1/2"), at the largest size
+// that needs no more pages than BODY_MIN does; a block that fits a page
+// whole is not broken across two. Nothing is ever cut. Text keeps to a safe
+// area clear of the tube's curved, darker edge; BODY_MIN keeps every body
+// line at 6 CSS px cap height or more, through the CRT's barrel, in the
+// smallest phone's close shot (scene.spec measures it).
+// Returns the page textures; userData.capHeightPx is the body's cap height in
+// texels and userData.lineBoxes each body line's { x0, x1, y } (baseline).
+export const SCREEN_PAGE = { w: 768, h: 576, body: [40, 38], margin: 0.1 };
 export function drawHowToScreens(game = {}) {
-  const { w: W, h: H } = SCREEN_PAGE;
+  const { w: W, h: H, margin } = SCREEN_PAGE;
   const [BODY_MAX, BODY_MIN] = SCREEN_PAGE.body;
   const color = typeof game.cabinet === 'string' ? game.cabinet : '#7a6a70';
   const accent = shade(color, 0.55);
-  const X0 = W * 0.09, X1 = W * 0.91, maxW = X1 - X0, TOP = H * 0.09, FOOT = H * 0.91;
+  const X0 = W * margin, X1 = W * (1 - margin), maxW = X1 - X0, TOP = H * margin, FOOT = H * (1 - margin);
   const title = String(game.title || '').trim().toUpperCase();
   const badge = !!game.isNew;
-  const blurb = String(game.blurb || '').trim(), controls = String(game.controls || '').trim();
   const HEAD = 46, TITLE = 26, START = 26;
+  const parts = [
+    { text: String(game.blurb || '').trim(), weight: 400, fill: '#e9e1d3' },
+    { text: String(game.controls || '').trim(), weight: 500, fill: accent },
+  ].filter((p) => p.text);
 
   // Everything but the body; returns the body's top and bottom.
   function frame(ctx, page, pages) {
@@ -504,55 +509,59 @@ export function drawHowToScreens(game = {}) {
   }
 
   const [, ctx0] = canvas(8, 8);
-  // Body blocks wrapped at size s: [{ lines, weight, fill }], and their height.
-  const lay = (s, parts) => {
-    const blocks = parts.filter((p) => p.text).map((p) => {
+  const [top, bottom] = frame(ctx0, 1, 1);
+  const room = bottom - top;
+  // Lay the body out at size s: pages of blocks of wrapped lines.
+  function paginate(s) {
+    const lineH = s * 1.22, gapH = s * 0.6, usable = room - s * 0.4;
+    const pages = [[]];
+    let used = 0;
+    for (const p of parts) {
       ctx0.font = `${p.weight} ${s}px ${BODY}`;
-      return { ...p, lines: wrap(ctx0, p.text, maxW) };
-    });
-    const n = blocks.reduce((k, b) => k + b.lines.length, 0);
-    return { blocks, height: n * s * 1.22 + Math.max(0, blocks.length - 1) * s * 0.6 + s * 0.4 };
-  };
-  const [top0, bottom0] = frame(ctx0, 1, 1);
-  const room = bottom0 - top0;
-  const fitSize = (parts) => {
-    for (let s = BODY_MAX; s >= BODY_MIN; s--) { const l = lay(s, parts); if (l.height <= room) return [s, l]; }
-    return null;
-  };
-  const B = { text: blurb, weight: 400, fill: '#e9e1d3' }, C = { text: controls, weight: 500, fill: accent };
-  let truncated = false;
-  const fitOrCut = (part) => {
-    const f = fitSize([part]);
-    if (f) return f;
-    truncated = true;
-    const words = part.text.split(/\s+/);
-    for (let n = words.length - 1; n > 0; n--) {
-      const g = fitSize([{ ...part, text: `${words.slice(0, n).join(' ')}\u2026` }]);
-      if (g) return g;
+      const lines = wrap(ctx0, p.text, maxW);
+      const whole = lines.length * lineH;
+      const page = () => pages[pages.length - 1];
+      // Start the block on a fresh page if it fits one whole but not the rest of this one.
+      if (page().length && used + gapH + whole > usable && whole <= usable) { pages.push([]); used = 0; }
+      let block = null;
+      for (const line of lines) {
+        const need = (block ? 0 : (page().length ? gapH : 0)) + lineH;
+        if (used + need > usable && (page().length || block)) { pages.push([]); used = 0; block = null; }
+        if (!block) { if (page().length) used += gapH; block = { ...p, lines: [] }; page().push(block); }
+        block.lines.push(line);
+        used += lineH;
+      }
     }
-    return [BODY_MIN, lay(BODY_MIN, [])];
-  };
-  const one = fitSize([B, C]);
-  const bodies = one ? [one] : [fitOrCut(B), fitOrCut(C)];
-  // One body size across pages, so a split reads as one card.
-  const size = Math.min(...bodies.map(([s]) => s));
-  return bodies.map(([, l], k) => {
+    return pages.filter((pg) => pg.length);
+  }
+  let size = BODY_MIN, laid = paginate(BODY_MIN);
+  for (let s = BODY_MAX; s > BODY_MIN; s--) {
+    const l = paginate(s);
+    if (l.length <= Math.max(1, laid.length)) { size = s; laid = l; break; }
+  }
+  if (!laid.length) laid = [[]];
+
+  return laid.map((blocks, k) => {
     const [el, ctx] = canvas(W, H);
-    const [top] = frame(ctx, k + 1, bodies.length);
-    const { blocks } = lay(size, l.blocks.map(({ lines, ...p }) => ({ ...p, text: lines.join(' ') })));
-    let y = top + size * 1.2;
+    const [y0] = frame(ctx, k + 1, laid.length);
+    let y = y0 + size * 1.2;
+    const lineBoxes = [];
     ctx.textAlign = 'left';
     blocks.forEach((b, j) => {
       if (j) y += size * 0.6;
       ctx.font = `${b.weight} ${size}px ${BODY}`;
       ctx.fillStyle = b.fill;
-      for (const line of b.lines) { ctx.fillText(line, X0, y); y += size * 1.22; }
+      for (const line of b.lines) {
+        ctx.fillText(line, X0, y);
+        lineBoxes.push({ x0: X0, x1: X0 + ctx.measureText(line).width, y });
+        y += size * 1.22;
+      }
     });
     ctx.font = `400 ${size}px ${BODY}`;
     const capHeightPx = ctx.measureText('H').actualBoundingBoxAscent || size * 0.7;
     return finish(el, 'howto', {
-      capHeightPx, fontSize: size, truncated, badge, page: k + 1, pages: bodies.length,
-      lines: blocks.flatMap((b) => b.lines),
+      capHeightPx, fontSize: size, truncated: false, badge, page: k + 1, pages: laid.length,
+      lines: blocks.flatMap((b) => b.lines), lineBoxes,
     });
   });
 }

@@ -21,6 +21,8 @@
 // the shots above a strip covering the canvas's bottom 20%, as the page does.
 import * as THREE from 'three';
 import { createArcadeScene } from '../../assets/js/scene.js';
+import { SCREEN_PAGE, drawHowToScreens } from '../../assets/js/textures.js';
+import { setScreenMap } from '../../assets/js/crt.js';
 
 const fixture = (slug, title, cabinet, marquee, monogram, extra = {}) => ({
   slug, title, marquee, cabinet, monogram,
@@ -34,9 +36,17 @@ const games = [
     blurb: "Build IBM's FlashCore Module 5 brick by brick: 12 doors, one each weekday from 9 to 24 December, each with new pieces and a fact about the real drive.",
     controls: 'Drag pieces from the tray onto their outlines. Drag to turn the model, scroll or pinch to zoom.',
   }),
-  fixture('mini-golf', 'Mini Golf', '#1f9d55', 'Mini Golf', 'MG'),
+  // Mini Golf: the longest real blurb. Apple Bobbing: the densest real page
+  // (its text only just fits one page, so it is set at the smallest size).
+  fixture('mini-golf', 'Mini Golf', '#1f9d55', 'Mini Golf', 'MG', {
+    blurb: "Putt across a giant IBM FlashCore Module: up the controller's ramps, round the NAND chips and into the cup. The first hole of a 9-hole IBM hardware course, with more on the way. Art style inspired by puttsies.dev.",
+    controls: 'Press anywhere and drag back to aim, release to putt. A second finger cancels',
+  }),
   fixture('safeguarded-copy-halloween', 'SGC Halloween', '#f26b1d', 'SGC Halloween', 'SC'),
-  fixture('apple-bobbing', 'Apple Bobbing', '#c8243b', 'Apple Bobbing', 'AB'),
+  fixture('apple-bobbing', 'Apple Bobbing', '#c8243b', 'Apple Bobbing', 'AB', {
+    blurb: "Bob for apples in a witch's cauldron of real-time simulated water. Every apple you catch surfaces an IBM storage fact.",
+    controls: 'Tap an apple, then pick the right answer before the timer runs out. Drag on the water to stir',
+  }),
   fixture('safeguarded-copy', 'SGC Game', '#0f9e8e', 'SGC Game', 'SC'),
 ];
 
@@ -196,18 +206,55 @@ window.pictureContrast = (i) => {
   };
 };
 
-// Cabinet i's CRT as drawn now: which picture it shows and, for the HOW TO
-// PLAY page, its body text's cap height in CSS pixels (the page's cap height
-// in texels times the glass's projected height per texel).
+// Cabinet i's CRT as drawn now: which picture it shows and, for a HOW TO
+// PLAY page, the cap height in CSS pixels of its smallest-looking body text.
+// The CRT shader's barrel (crt.js barrel(), k from uFocus) shrinks the
+// picture away from the middle, so each line's cap is mapped back through
+// the barrel at both of its ends and the worst is reported, with the glass's
+// projected height per unit of its uv.
 window.howToText = (i) => {
   const cab = window.scene.debug.cabinets[i];
-  const tex = cab.userData.screen.material.uniforms.uMap.value;
+  const u = cab.userData.screen.material.uniforms;
+  const tex = u.uMap.value, d = tex.userData || {};
   const r = window.screenRect(i);
-  return {
-    kind: tex.userData?.kind ?? null,
-    cap: (tex.userData?.capHeightPx ?? 0) * (r.maxY - r.minY) / tex.image.height,
-    truncated: !!tex.userData?.truncated,
+  const k = 0.07 + (0.11 - 0.07) * u.uFocus.value;
+  // The glass uv that shows texture uv t: invert c * (1 + k |c|^2) = 2t - 1.
+  const glassUv = (tx, ty) => {
+    const ct = [2 * tx - 1, 2 * ty - 1];
+    let c = [...ct];
+    for (let n = 0; n < 40; n++) { const f = 1 + k * (c[0] * c[0] + c[1] * c[1]); c = [ct[0] / f, ct[1] / f]; }
+    return [c[0] * 0.5 + 0.5, c[1] * 0.5 + 0.5];
   };
+  const W = tex.image.width, H = tex.image.height, cap = d.capHeightPx ?? 0;
+  let worst = Infinity, flat = Infinity, at = null;
+  for (const { x0, x1, y } of d.lineBoxes || []) {
+    for (const x of [x0, x1]) {
+      const lo = glassUv(x / W, 1 - y / H), hi = glassUv(x / W, 1 - (y - cap) / H);
+      const px = (hi[1] - lo[1]) * (r.maxY - r.minY);
+      if (px < worst) { worst = px; at = { x: Math.round(x), y: Math.round(y) }; }
+      flat = Math.min(flat, cap * (r.maxY - r.minY) / H);
+    }
+  }
+  return {
+    kind: d.kind ?? null, cap: worst, flat, at, fontSize: d.fontSize, page: d.page, pages: d.pages,
+    truncated: !!d.truncated, lines: (d.lineBoxes || []).length,
+  };
+};
+
+// Put a worst-case HOW TO PLAY page on cabinet i's CRT: body text running to
+// the foot of the page, set at BODY_MIN (the smallest size the pages use), so
+// the lowest, outermost line is at its smallest. Call after
+// setAttract('howto') so the scene leaves the CRT's picture alone.
+window.fullPageAtMin = (i) => {
+  const body = SCREEN_PAGE.body;
+  const min = body[1];
+  SCREEN_PAGE.body = [min, min];
+  const filler = Array.from({ length: 60 }, (_, k) => ['Wide', 'words', 'MMMM', 'fill', 'the', 'page'][k % 6]).join(' ');
+  const [tex] = drawHowToScreens({ cabinet: '#c8243b', title: 'Apple Bobbing', isNew: true, blurb: filler, controls: filler });
+  SCREEN_PAGE.body = body;
+  const cab = window.scene.debug.cabinets[i];
+  setScreenMap(cab.userData.screen.material, tex);
+  return { fontSize: tex.userData.fontSize, min, lines: tex.userData.lineBoxes.length };
 };
 
 window.ringAngle = () => window.scene.debug.ring.rotation.y;

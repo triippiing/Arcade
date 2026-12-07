@@ -249,23 +249,44 @@ for (const [size, base] of Object.entries(BASELINE)) {
 }
 
 // Attract mode carries the how-to-play (spec Amendment 2a): the front CRT's
-// HOW TO PLAY page is legible in the close shot. Its body text (blurb and
-// controls line) is at least 8 CSS px tall (cap height) on a laptop and 6 on
-// the smallest phone. No strip (Task 3 removes it).
+// HOW TO PLAY pages are legible in the close shot. Every body line (blurb and
+// controls), measured through the CRT's barrel at both ends, is at least
+// 8 CSS px tall (cap height) on a laptop and 6 on the smallest phone. Checked
+// on every page of FCM5 (two pages), Mini Golf (the longest blurb) and Apple
+// Bobbing (the densest page, set at the smallest size). No strip.
 for (const [w, h, min] of [[1280, 800, 8], [360, 740, 6]]) {
   test(`how-to-play page text cap height at ${w}x${h}`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h });
     await open(page, '?reduced=1');
+    await page.evaluate(() => window.scene.resize());
+    for (const step of [0, 1, 3]) {
+      const pages = await page.evaluate((s) => window.scene.debug.cabinets[s].userData.attract.howtoPages, step);
+      for (let sub = 0; sub < pages; sub++) {
+        await page.evaluate(([s, k]) => {
+          window.scene.debug.setAttract('howto', k);
+          window.scene.show({ step: s, index: s, shot: 'close' });
+        }, [step, sub]);
+        await page.evaluate(() => window.frame());
+        const t = await page.evaluate((s) => window.howToText(s), step);
+        const where = `game ${step} page ${sub + 1}/${pages} at ${JSON.stringify(t.at)}, size ${t.fontSize}`;
+        expect(t.kind, where).toBe('howto');
+        expect(t.page, where).toBe(sub + 1);
+        expect(t.lines, where).toBeGreaterThan(0);
+        expect(t.cap, where).toBeGreaterThanOrEqual(min);
+        expect(t.truncated, where).toBe(false);
+      }
+    }
+    // And a page filled to the foot at BODY_MIN, the worst a page can be.
     await page.evaluate(() => {
-      window.scene.resize();
-      window.scene.debug.setAttract('howto');
+      window.scene.debug.setAttract('howto', 0);
       window.scene.show({ step: 0, index: 0, shot: 'close' });
     });
+    const full = await page.evaluate(() => window.fullPageAtMin(0));
+    expect(full.fontSize).toBe(full.min);
+    expect(full.lines).toBeGreaterThanOrEqual(6);
     await page.evaluate(() => window.frame());
     const t = await page.evaluate(() => window.howToText(0));
-    expect(t.kind).toBe('howto');
-    expect(t.cap).toBeGreaterThanOrEqual(min);
-    expect(t.truncated).toBe(false);
+    expect(t.cap, `full page at BODY_MIN, worst line at ${JSON.stringify(t.at)}`).toBeGreaterThanOrEqual(min);
   });
 }
 
@@ -296,12 +317,26 @@ test('attract mode cycles, out of step round the ring, and can be forced', async
 // frames where a page switches.
 test('attract mode under reduced motion renders only at switches', async ({ page }) => {
   await open(page, '?reduced=1');
-  const f0 = await page.evaluate(() => window.scene.debug.frames);
-  const p0 = await page.evaluate(() => window.scene.debug.cabinets.map((_, i) => window.scene.debug.attract(i)).join());
-  await page.waitForTimeout(3000);   // at least one switch (they come every 2.3 s or less)
-  const f1 = await page.evaluate(() => window.scene.debug.frames);
-  const p1 = await page.evaluate(() => window.scene.debug.cabinets.map((_, i) => window.scene.debug.attract(i)).join());
-  expect(p1).not.toBe(p0);
-  expect(f1 - f0).toBeGreaterThanOrEqual(1);
-  expect(f1 - f0).toBeLessThanOrEqual(4);
+  const state = () => page.evaluate(() => ({
+    frames: window.scene.debug.frames,
+    pages: window.scene.debug.cabinets.map((c) => `${c.userData.attract.page}${c.userData.attract.sub}`).join(),
+    t: performance.now() / 1000,
+  }));
+  const s0 = await state();
+  await page.waitForTimeout(3000);
+  const s1 = await state();
+  // Switches due in the window, from the same timing the scene uses: at most
+  // one render each (cabinets switching together share one).
+  const due = await page.evaluate(async ([t0, t1]) => {
+    const { nextAttractSwitch } = await import('../../assets/js/carousel-state.js');
+    const pages = window.scene.debug.cabinets.map((c) => c.userData.attract.howtoPages);
+    let n = 0;
+    for (let t = t0; ; n++) { t += nextAttractSwitch(t, pages.length, pages) + 1e-6; if (t > t1) break; }
+    return n;
+  }, [s0.t, s1.t]);
+  expect(due).toBeGreaterThanOrEqual(1);
+  expect(s1.pages).not.toBe(s0.pages);
+  expect(s1.frames - s0.frames).toBeGreaterThanOrEqual(1);
+  // +1: the timer fires 30 ms after a switch, so one just before the window can land in it.
+  expect(s1.frames - s0.frames).toBeLessThanOrEqual(due + 1);
 });

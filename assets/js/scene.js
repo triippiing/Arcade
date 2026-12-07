@@ -14,14 +14,14 @@ const FOV = 36;
 const TURN = { omega: 8.6, zeta: 0.72 };   // ring spring: ~0.7 s, ~4% overshoot
 const CAMERA_MS = 800;
 const CLOSE_TILT = 0.06;      // radians: the close shot looks this far down, near level, at player eye height
-const CLOSE_MARGIN = 0.025;
+const CLOSE_MARGIN = 0.025;   // metres kept clear round the cabinet's top and sides in the close shot
 // Control presses: a button travels in and lights, the stick tilts, the coin
 // slots glow brighter. Seconds down, held, back up; reduced motion holds the
 // pressed state for PRESS.still, then rests, with no motion between.
 const PRESS = { down: 0.06, hold: 0.12, up: 0.16, still: 0.25 };
 const PRESS_TRAVEL = 0.006;   // metres a button cap goes in
 const PRESS_LIGHT = 0.9;      // a pressed cap's emissiveIntensity
-const PRESS_TILT = 0.38;      // radians the stick leans   // metres kept clear round the cabinet's top and sides in the close shot
+const PRESS_TILT = 0.38;      // radians the stick leans
 const FRONT_MIN = 0.36;       // portrait ring shot: front cabinet's share of the height
 const FRONT_MIN_WIDE = 0.48;  // landscape ring shot: the same, wider frame
 const RING_TARGET_Y = 1.74;    // landscape ring shot aims here on the front column
@@ -701,7 +701,10 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
   const pivot = new THREE.Vector3();
   function pickControl(clientX, clientY) {
     lastPick = null;
-    if (camAnim.shot !== 'close') return null;
+    // Not until the step-up dolly has landed: the second tap of a habitual
+    // double-tap to step up must not press whatever it lands on (the screen
+    // would launch the game).
+    if (camAnim.shot !== 'close' || performance.now() - camAnim.t0 < CAMERA_MS) return null;
     const hit = frontHit(clientX, clientY);
     const cab = cabinets[frontIndex];
     let o = hit?.object;

@@ -709,10 +709,62 @@ test('pressing START animates the cap and lights it', async ({ page }) => {
   });
   const rest = await cap();
   await page.evaluate(() => window.__arcade.press('play'));
-  await page.waitForTimeout(90);
-  const down = await cap();
-  expect(down.z).toBeLessThan(rest.z);
-  expect(down.light).toBeGreaterThan(rest.light);
+  await expect.poll(async () => {
+    const c = await cap();
+    return c.z < rest.z && c.light > rest.light;
+  }, { timeout: 3000 }).toBe(true);
   await expect.poll(async () => (await cap()).z, { timeout: 3000 }).toBe(rest.z);
+  expect(errors).toEqual([]);
+});
+
+// Fingers: the stick and the caps take a tap a little off them (invisible
+// pick targets about 44 px across at a phone's close shot).
+test('a tap near the stick or just off the START cap still works', async ({ page }) => {
+  test.skip(test.info().project.name !== 'phone', 'finger-sized targets');
+  const errors = await open(page);
+  const games = trapGames(page);
+  await stepUpAndSettle(page);
+  const ball = await partPoint(page, 'stick');
+  const near = { x: ball.x + 18, y: ball.y };
+  expect(await page.evaluate(({ x, y }) => window.__arcade.pickControl(x, y), near)).toBe('next');
+  await page.mouse.click(near.x, near.y);
+  expect(await page.evaluate(() => window.__arcade.state.index)).toBe(1);
+  expect(await isClose(page)).toBe(true);
+  await settle(page);
+  // 8 mm past START's rim, down the panel, off the cap itself.
+  const edge = await page.evaluate(() => {
+    const { camera, cabinets } = window.__arcade.debug;
+    const cap = cabinets[window.__arcade.state.index].userData.controls.start;
+    const r = document.getElementById('scene').getBoundingClientRect();
+    camera.updateMatrixWorld();
+    cap.updateWorldMatrix(true, false);
+    const v = cap.localToWorld(cap.position.clone().set(0, -(0.0165 + 0.008), 0)).project(camera);
+    return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height };
+  });
+  expect(await page.evaluate(({ x, y }) => window.__arcade.pickControl(x, y), edge)).toBe('play');
+  const want = new URL(`games/${await slugOf(page, 1)}/`, page.url()).href;
+  await page.mouse.click(edge.x, edge.y);
+  await page.waitForURL(want, { timeout: 5000 });
+  expect(games.urls).toEqual([want]);
+  expect(errors).toEqual([]);
+});
+
+test('a double-tap to step up does not launch', async ({ page }) => {
+  const errors = await open(page);
+  const games = trapGames(page);
+  const box = await page.locator('#scene').boundingBox();
+  const hit = await page.evaluate(({ x, y, w, h }) => {
+    for (let fy = 0.35; fy <= 0.8; fy += 0.05) {
+      if (window.__arcade.pickAt(x + w / 2, y + h * fy) === 0) return { x: x + w / 2, y: y + h * fy };
+    }
+    return null;
+  }, { x: box.x, y: box.y, w: box.width, h: box.height });
+  expect(hit).not.toBeNull();
+  await page.mouse.click(hit.x, hit.y);
+  await page.waitForTimeout(120);
+  await page.mouse.click(hit.x, hit.y);
+  await page.waitForTimeout(1500);
+  expect(games.urls).toEqual([]);
+  expect(await isClose(page)).toBe(true);
   expect(errors).toEqual([]);
 });

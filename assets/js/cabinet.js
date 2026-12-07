@@ -218,6 +218,35 @@ function panelControls({ stickMat, startMat, backMat, black, chrome }) {
   return { group: g, stick, ball, start, back };
 }
 
+// Invisible pick targets round the small controls, so a finger finds them:
+// about 44 CSS px at a phone's close shot, where the stick's ball is about
+// 20 px. Each is a child of its control, so the parent walk finds the
+// action. They never render (material.visible false) but still raycast.
+// START and BACK sit 82 mm apart, so their discs (40 mm radius) do not meet.
+export const PICK = { stick: 0.05, button: 0.04, coin: [0.17, 0.13] };
+const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
+function proxy(geo, name) {
+  const m = new THREE.Mesh(geo, proxyMat);
+  m.name = name;
+  m.castShadow = m.receiveShadow = false;
+  return m;
+}
+function addPickProxies({ stick, start, back }, coin) {
+  // The stick: a column from the panel to over the ball (stick space, +Z up it).
+  const col = proxy(new THREE.CylinderGeometry(PICK.stick, PICK.stick, 0.115, 20).rotateX(Math.PI / 2), 'stick-pick');
+  col.position.z = 0.115 / 2;
+  stick.add(col);
+  // START and BACK: a low disc round each cap (cap space, centred on the cap).
+  for (const cap of [start, back]) {
+    cap.add(proxy(new THREE.CylinderGeometry(PICK.button, PICK.button, 0.024, 24).rotateX(Math.PI / 2), `${cap.name}-pick`));
+  }
+  // The coin slots: one box over both housings (coin door space).
+  const [w, h] = PICK.coin;
+  const box = proxy(new THREE.BoxGeometry(w, h, 0.03), 'coin-pick');
+  box.position.set(0, 0.035, 0.02);
+  coin.add(box);
+}
+
 // Glossy moulded plastic: a hard clear skin over the colour. Emissive starts
 // off; a pressed button lights by raising emissiveIntensity.
 function glossyPlastic(color) {
@@ -378,6 +407,7 @@ export function buildCabinet({ color, marquee, cover = null, monogram = '', redu
   controlSet.stick.userData.action = 'stick';
   coin.userData.action = 'play';
   coin.userData.glow = slotMats.glow;
+  addPickProxies(controlSet, coin);
 
   // Attract mode: the CRT (and its halo) shows the picture or one of the
   // HOW TO PLAY pages (one, or two when the text needs them).

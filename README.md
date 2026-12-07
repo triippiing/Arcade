@@ -26,7 +26,17 @@ contact is Google Fonts, which sees each visitor's IP address and user agent.
 
 3. Optionally drop a `cover.png`, `cover.jpg`, or `cover.webp` in the same folder.
    Without one the index generates a monogram tile from the slug.
-4. Push to `main`. The Build index workflow regenerates `index.html` and commits
+4. Optionally add `games/<slug>/arcade.json` to style the game's cabinet on the home page:
+
+   | Key | Required | Notes |
+   |---|---|---|
+   | `cabinet` | no | Cabinet colour as hex, for example `#1f9d55`. Falls back to the `game-accent` colour, then the house cyan |
+   | `marquee` | no | Short text for the cabinet's marquee sign. Falls back to the `<title>` |
+
+   Other keys are ignored. Invalid JSON, a non-hex `cabinet`, or an empty or
+   non-string `marquee` fails the build.
+
+5. Push to `main`. The Build index workflow regenerates `index.html` and commits
    it back, which redeploys the site.
 
 A missing required tag fails the build rather than producing a half empty card.

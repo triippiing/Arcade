@@ -1,4 +1,5 @@
 """Tests for build_index. Standard library only: python3 -m unittest."""
+import json
 import tempfile
 import unittest
 from datetime import date
@@ -187,6 +188,90 @@ class TestParseGame(BuilderTestCase):
         self.assertEqual(game.description, "Back & forth.")
 
 
+    def test_cabinet_falls_back_to_accent_then_default(self):
+        path = write_game(
+            self.root,
+            "with-accent",
+            meta=(
+                '<meta name="description" content="d">\n'
+                '<meta name="added" content="2026-01-15">\n'
+                '<meta name="game-accent" content="#ff8a2a">'
+            ),
+        )
+        game, _ = build_index.parse_game(path)
+        self.assertEqual(game.cabinet, "#ff8a2a")
+        game, _ = build_index.parse_game(write_game(self.root, "no-accent"))
+        self.assertEqual(game.cabinet, "#36e0c8")
+
+    def test_marquee_falls_back_to_title(self):
+        game, _ = build_index.parse_game(write_game(self.root, "m", title="My Game"))
+        self.assertEqual(game.marquee, "My Game")
+
+    def test_arcade_json_overrides_cabinet_and_marquee(self):
+        path = write_game(self.root, "j", title="Long Title")
+        (path.parent / "arcade.json").write_text(
+            '{"cabinet": "#1f9d55", "marquee": "Short"}', encoding="utf-8"
+        )
+        game, errors = build_index.parse_game(path)
+        self.assertEqual(errors, [])
+        self.assertEqual((game.cabinet, game.marquee), ("#1f9d55", "Short"))
+
+    def test_broken_arcade_json_fails_parse(self):
+        path = write_game(self.root, "j")
+        (path.parent / "arcade.json").write_text('{"cabinet":', encoding="utf-8")
+        game, errors = build_index.parse_game(path)
+        self.assertIsNone(game)
+        self.assertEqual(len(errors), 1)
+
+
+class TestArcadeJson(BuilderTestCase):
+    def load(self, text=None):
+        write_game(self.root, "g")
+        game_dir = self.root / "games" / "g"
+        if text is not None:
+            (game_dir / "arcade.json").write_text(text, encoding="utf-8")
+        return build_index.load_arcade_json(game_dir)
+
+    def test_missing_file_gives_defaults(self):
+        self.assertEqual(self.load(), ({"cabinet": None, "marquee": None}, []))
+
+    def test_valid_file_is_read(self):
+        data, errors = self.load(
+            json.dumps({"cabinet": "#1f9d55", "marquee": "SGC Game"})
+        )
+        self.assertEqual(data, {"cabinet": "#1f9d55", "marquee": "SGC Game"})
+        self.assertEqual(errors, [])
+
+    def test_malformed_json_is_an_error(self):
+        _, errors = self.load('{"cabinet":')
+        self.assertEqual(len(errors), 1)
+        self.assertIn("arcade.json", errors[0])
+        self.assertIn("games/g", errors[0])
+
+    def test_bad_cabinet_colour_is_an_error(self):
+        _, errors = self.load('{"cabinet": "green"}')
+        self.assertEqual(len(errors), 1)
+        self.assertIn("cabinet", errors[0])
+
+    def test_non_string_marquee_is_an_error(self):
+        _, errors = self.load('{"marquee": 5}')
+        self.assertEqual(len(errors), 1)
+        self.assertIn("marquee", errors[0])
+
+    def test_empty_marquee_is_an_error(self):
+        _, errors = self.load('{"marquee": ""}')
+        self.assertEqual(len(errors), 1)
+
+    def test_non_object_is_an_error(self):
+        _, errors = self.load("[1]")
+        self.assertEqual(len(errors), 1)
+
+    def test_unknown_keys_are_ignored(self):
+        data, errors = self.load('{"cabinet": "#123456", "x": 1}')
+        self.assertEqual(errors, [])
+        self.assertEqual(data["cabinet"], "#123456")
+
+
 class TestFindCover(BuilderTestCase):
     def test_returns_none_when_no_cover_present(self):
         write_game(self.root, "bare")
@@ -238,6 +323,8 @@ class TestFallbackTile(unittest.TestCase):
             accent=accent,
             controls="",
             cover=None,
+            cabinet=accent,
+            marquee=title,
         )
 
     def test_tile_carries_the_accent_and_monogram(self):
@@ -257,10 +344,11 @@ class TestFallbackTile(unittest.TestCase):
 
 def make_game(slug="alpha", title="Alpha", added=date(2026, 1, 15),
               tags=None, accent="#36e0c8", controls="", cover=None,
-              description="A game."):
+              description="A game.", cabinet="#36e0c8", marquee=None):
     return build_index.Game(
         slug=slug, title=title, description=description, added=added,
         tags=tags or [], accent=accent, controls=controls, cover=cover,
+        cabinet=cabinet, marquee=title if marquee is None else marquee,
     )
 
 
@@ -306,12 +394,12 @@ class TestRenderCard(unittest.TestCase):
 
     def test_card_title_is_a_heading(self):
         card = build_index.render_card(make_game(title="Alpha"), self.TODAY)
-        self.assertIn('<h2 class="card-title">', card)
+        self.assertIn('<h2 class="game-title">', card)
         self.assertIn("</h2>", card)
 
     def test_grid_and_chips_expose_list_role(self):
         card = build_index.render_card(make_game(tags=["arcade"]), self.TODAY)
-        self.assertIn('<ul class="chips" role="list">', card)
+        self.assertIn('<ul class="game-tags" role="list">', card)
 
     def test_slug_is_escaped_at_both_interpolation_sites(self):
         """Defence in depth: parse_game rejects a slug like this before it ever
@@ -325,9 +413,43 @@ class TestRenderCard(unittest.TestCase):
         card = build_index.render_card(make_game(), self.TODAY)
         self.assertIn("<svg", card)
 
-    def test_accent_is_exposed_as_a_css_variable(self):
-        card = build_index.render_card(make_game(accent="#ff0055"), self.TODAY)
-        self.assertIn("--accent:#ff0055", card)
+    def test_card_carries_data_attributes(self):
+        game = make_game(
+            slug="safeguarded-copy", title="Safeguarded Copy", marquee="SGC Game",
+            cabinet="#0f9e8e", added=date(2026, 7, 20), tags=["arcade", "storage"],
+            controls="Arrows or WASD", cover="cover.png",
+        )
+        card = build_index.render_card(game, self.TODAY)
+        for attr in (
+            'data-slug="safeguarded-copy"',
+            'data-title="Safeguarded Copy"',
+            'data-marquee="SGC Game"',
+            'data-cabinet="#0f9e8e"',
+            'data-cover="games/safeguarded-copy/cover.png"',
+            'data-monogram="SC"',
+            'data-new="1"',
+            'data-tags="arcade,storage"',
+            'data-controls="Arrows or WASD"',
+        ):
+            self.assertIn(attr, card)
+        self.assertTrue(card.startswith('<li class="game" '))
+        self.assertIn('<span class="game-art">', card)
+        self.assertIn('<span class="game-blurb">', card)
+        self.assertIn('<a class="game-link" href="games/safeguarded-copy/">', card)
+
+    def test_old_game_and_no_cover_data_attributes(self):
+        card = build_index.render_card(make_game(added=date(2025, 1, 1)), self.TODAY)
+        self.assertIn('data-new="0"', card)
+        self.assertIn('data-cover=""', card)
+        self.assertIn('data-tags=""', card)
+        self.assertIn('data-controls=""', card)
+
+    def test_data_attributes_are_escaped(self):
+        card = build_index.render_card(
+            make_game(title='A "quoted" <game>', marquee='M "x"'), self.TODAY
+        )
+        self.assertIn('data-title="A &quot;quoted&quot; &lt;game&gt;"', card)
+        self.assertIn('data-marquee="M &quot;x&quot;"', card)
 
     def test_tags_become_chips(self):
         card = build_index.render_card(make_game(tags=["arcade", "IBM"]), self.TODAY)
@@ -335,14 +457,16 @@ class TestRenderCard(unittest.TestCase):
         self.assertIn(">IBM<", card)
 
     def test_no_chip_list_when_there_are_no_tags(self):
-        self.assertNotIn("chips", build_index.render_card(make_game(), self.TODAY))
+        self.assertNotIn("game-tags", build_index.render_card(make_game(), self.TODAY))
 
     def test_controls_line_only_appears_when_declared(self):
         with_controls = build_index.render_card(
             make_game(controls="Arrows or WASD"), self.TODAY
         )
         self.assertIn("Arrows or WASD", with_controls)
-        self.assertNotIn("controls", build_index.render_card(make_game(), self.TODAY))
+        self.assertNotIn(
+            "game-controls", build_index.render_card(make_game(), self.TODAY)
+        )
 
     def test_recent_games_get_a_new_badge(self):
         fresh = build_index.render_card(
@@ -375,11 +499,11 @@ class TestRenderGridAndSplice(unittest.TestCase):
         grid = build_index.render_grid(
             [make_game(slug="a"), make_game(slug="b")], self.TODAY
         )
-        self.assertEqual(grid.count('<li class="card"'), 2)
+        self.assertEqual(grid.count('<li class="game"'), 2)
 
     def test_grid_exposes_list_role(self):
         grid = build_index.render_grid([make_game()], self.TODAY)
-        self.assertIn('<ul class="grid" role="list">', grid)
+        self.assertIn('<ul class="games" id="games" role="list">', grid)
 
     def test_splice_replaces_only_between_the_markers(self):
         page = (
@@ -442,6 +566,13 @@ class TestMain(BuilderTestCase):
     def test_a_broken_game_fails_the_build_and_writes_nothing(self):
         before = build_index.INDEX.read_text(encoding="utf-8")
         write_game(self.root, "broken", meta="")
+        self.assertEqual(build_index.main(), 1)
+        self.assertEqual(build_index.INDEX.read_text(encoding="utf-8"), before)
+
+    def test_broken_arcade_json_fails_the_build_and_writes_nothing(self):
+        before = build_index.INDEX.read_text(encoding="utf-8")
+        path = write_game(self.root, "alpha")
+        (path.parent / "arcade.json").write_text('{"cabinet": "green"}', encoding="utf-8")
         self.assertEqual(build_index.main(), 1)
         self.assertEqual(build_index.INDEX.read_text(encoding="utf-8"), before)
 

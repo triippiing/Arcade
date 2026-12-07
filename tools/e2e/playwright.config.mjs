@@ -3,6 +3,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
 const desktop = { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } };
+const phone = { ...devices['Desktop Chrome'], viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
+const noWebgl = { launchOptions: { args: ['--disable-webgl', '--disable-3d-apis'] } };
 
 export default defineConfig({
   testDir: '.',
@@ -18,15 +20,12 @@ export default defineConfig({
     port: 8123,
     reuseExistingServer: !process.env.CI,
   },
+  // fallback.spec.mjs runs only where WebGL is off; desktop and phone are for
+  // specs that need the 3D scene.
   projects: [
-    { name: 'desktop', use: desktop },
-    {
-      name: 'phone',
-      use: { ...devices['Desktop Chrome'], viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
-    },
-    {
-      name: 'no-webgl',
-      use: { ...desktop, launchOptions: { args: ['--disable-webgl', '--disable-3d-apis'] } },
-    },
+    { name: 'desktop', use: desktop, testIgnore: 'fallback.spec.mjs' },
+    { name: 'phone', use: phone, testIgnore: ['fallback.spec.mjs', 'vendor.spec.mjs'] },
+    { name: 'no-webgl', use: { ...desktop, ...noWebgl }, testMatch: 'fallback.spec.mjs' },
+    { name: 'phone-no-webgl', use: { ...phone, ...noWebgl }, testMatch: 'fallback.spec.mjs' },
   ],
 });

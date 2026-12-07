@@ -15,10 +15,6 @@ const STATUS = 'Free play. No coins, no accounts.';
 const FOOTER = 'Every game runs entirely in your browser. Scores are saved on this device and are never uploaded.';
 const FONT_HOSTS = new Set(['fonts.googleapis.com', 'fonts.gstatic.com']);
 
-test.beforeEach(({}, testInfo) => {
-  test.skip(!['no-webgl', 'phone'].includes(testInfo.project.name), 'fallback checks run in no-webgl and phone');
-});
-
 test('fallback list shows every game', async ({ page }) => {
   await page.goto('./');
   const games = page.locator('#games .game');

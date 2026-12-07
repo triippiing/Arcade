@@ -20,5 +20,5 @@ Nothing else in your fork changes. To take up a later update of the game, replac
 
 - **Doors:** each door opens at midnight on the player's own device clock, on its date. Before the first door, the calendar counts down.
 - **Saves:** progress is kept in the player's browser, separately for each website, so saves on your site and on ours never mix.
-- **Facts:** the 12 day facts come from IBM's published documentation: the IBM FlashCore Module Product Guide (Redpaper REDP-5725, 2026 edition) and the IBM Docs FlashSystem 7600 "Drives" page.
+- **Facts:** ten of the 12 day facts come from IBM's published documentation: the IBM FlashCore Module Product Guide (Redpaper REDP-5725, 2026 edition) and the IBM Docs FlashSystem 7600 "Drives" page. Days 8 and 10 are about validating Safeguarded Copies in a Predatar CleanRoom (Predatar, with their OK).
 - **Credits:** see `CREDITS.md` in this folder. Keep it with the game.

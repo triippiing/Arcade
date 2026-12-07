@@ -1,0 +1,433 @@
+// The Arcade showroom: a warm near-black room, one overhead lamp, a turntable
+// ring of cabinets and the two camera shots (ring and close). Owns the
+// renderer, lights, ring, camera and animation.
+import * as THREE from 'three';
+import { CABINET, buildCabinet } from './cabinet.js';
+import { loadCover, toColor } from './textures.js';
+import { ringAngle, ringRadius } from './carousel-state.js';
+
+const GROUND = '#141113';
+const WARM = new THREE.Color('#ffe7cc');
+const LAMP_Y = 3.35;          // lamp mouth height
+const LAMP_FORWARD = 0.7;     // lamp sits this far in front of the front cabinet
+const FOV = 36;
+const TURN = { omega: 8.6, zeta: 0.72 };   // ring spring: ~0.7 s, ~4% overshoot
+const CAMERA_MS = 800;
+const CLOSE_FILL = 0.8;
+const EYE_LIFT = 0.04;        // camera a touch above the screen centre
+
+const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+const lerp = (a, b, t) => a + (b - a) * t;
+
+// Closed-form damped spring towards 0: offset x0 and velocity v0 at t = 0.
+function spring(x0, v0, t) {
+  const { omega: w, zeta: z } = TURN;
+  const wd = w * Math.sqrt(1 - z * z), e = Math.exp(-z * w * t);
+  const c = Math.cos(wd * t), s = Math.sin(wd * t);
+  return {
+    x: e * (x0 * c + ((v0 + z * w * x0) / wd) * s),
+    v: e * (v0 * c - ((z * w * v0 + w * w * x0) / wd) * s),
+  };
+}
+
+// --- Room pieces -----------------------------------------------------------
+
+function lampFixture() {
+  const g = new THREE.Group();
+  const metal = new THREE.MeshStandardMaterial({ color: '#5a4a40', roughness: 0.4, metalness: 0.45 });
+  const inner = new THREE.MeshStandardMaterial({
+    color: '#fff2df', emissive: '#ffe2bd', emissiveIntensity: 0.9, roughness: 0.6, side: THREE.BackSide,
+  });
+  // Industrial shade: a lathed bowl, dark outside, lit inside.
+  // Points run bottom to top so the lathe's normals face outward.
+  const profile = [[0.28, 0], [0.27, 0.01], [0.19, 0.1], [0.1, 0.22], [0.07, 0.3], [0.05, 0.34]]
+    .map(([x, y]) => new THREE.Vector2(x, y));
+  g.add(new THREE.Mesh(new THREE.LatheGeometry(profile, 40), metal));
+  const lining = new THREE.Mesh(new THREE.LatheGeometry(profile.map((p) => p.clone().multiplyScalar(0.97)), 40), inner);
+  g.add(lining);
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.07, 20, 12),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color('#fff3e0').multiplyScalar(3) }));
+  bulb.position.y = 0.11;
+  g.add(bulb);
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, 0.08, 16), metal);
+  cap.position.y = 0.37;
+  const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 6, 6),
+    new THREE.MeshStandardMaterial({ color: '#120e0e', roughness: 0.8 }));
+  cord.position.y = 0.41 + 3;
+  g.add(cap, cord);
+  return g;
+}
+
+const beamVertex = /* glsl */`
+  varying float vH;
+  varying vec3 vN;
+  varying vec3 vView;
+  uniform float uHeight;
+  void main() {
+    vH = position.y / uHeight + 0.5;
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vN = normalize(normalMatrix * normal);
+    vView = normalize(-mv.xyz);
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+const beamFragment = /* glsl */`
+  uniform vec3 uColor;
+  uniform float uStrength;
+  varying float vH;
+  varying vec3 vN;
+  varying vec3 vView;
+  void main() {
+    float edge = pow(abs(dot(normalize(vN), normalize(vView))), 2.2);
+    float along = smoothstep(0.0, 0.55, vH) * smoothstep(1.0, 0.93, vH);
+    gl_FragColor = vec4(uColor * edge * along * uStrength, 1.0);
+    #include <colorspace_fragment>
+  }
+`;
+
+function beamCone(height, radius) {
+  const geo = new THREE.CylinderGeometry(0.2, radius, height, 48, 1, true);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: new THREE.Color() }, uStrength: { value: 0.05 }, uHeight: { value: height } },
+    vertexShader: beamVertex, fragmentShader: beamFragment,
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+  });
+  return new THREE.Mesh(geo, mat);
+}
+
+const poolFragment = /* glsl */`
+  uniform vec3 uColor;
+  uniform float uStrength;
+  varying vec2 vUv;
+  void main() {
+    float r = length(vUv - 0.5) * 2.0;
+    float a = pow(clamp(1.0 - r, 0.0, 1.0), 1.6);
+    gl_FragColor = vec4(uColor * a * uStrength, 1.0);
+    #include <colorspace_fragment>
+  }
+`;
+
+function lightPool(size) {
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: new THREE.Color() }, uStrength: { value: 0.32 } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: poolFragment,
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+  });
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
+  m.rotation.x = -Math.PI / 2;
+  m.position.y = 0.004;
+  return m;
+}
+
+function turntable(radius) {
+  const g = new THREE.Group();
+  const deck = new THREE.Mesh(new THREE.CircleGeometry(radius, 96),
+    new THREE.MeshStandardMaterial({ color: '#1f1a1b', roughness: 0.42, metalness: 0.15 }));
+  deck.rotation.x = -Math.PI / 2;
+  deck.position.y = 0.002;
+  deck.receiveShadow = true;
+  const rim = new THREE.Mesh(new THREE.RingGeometry(radius - 0.025, radius, 96),
+    new THREE.MeshStandardMaterial({ color: '#6b5f58', roughness: 0.3, metalness: 0.85 }));
+  rim.rotation.x = -Math.PI / 2;
+  rim.position.y = 0.003;
+  rim.receiveShadow = true;
+  g.add(deck, rim);
+  return g;
+}
+
+// --- Disposal --------------------------------------------------------------
+
+function disposeTree(root) {
+  const textures = new Set();
+  root.traverse((o) => {
+    o.geometry?.dispose();
+    for (const m of [].concat(o.material || [])) {
+      for (const v of Object.values(m)) if (v?.isTexture) textures.add(v);
+      for (const u of Object.values(m.uniforms || {})) if (u?.value?.isTexture) textures.add(u.value);
+      m.dispose();
+    }
+  });
+  // The satin roughness map is cached and shared across cabinets.
+  for (const t of textures) if (t.userData?.kind !== 'satin') t.dispose();
+}
+
+// --- Scene -----------------------------------------------------------------
+
+export async function createArcadeScene(canvas, games, { reducedMotion = false, onProgress } = {}) {
+  await document.fonts.load('40px Bungee');
+  const count = games.length;
+  const radius = ringRadius(count);
+
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(GROUND);
+  scene.fog = new THREE.Fog(GROUND, radius + 3, radius + 11);
+
+  // Low warm fill so back cabinets fall into shadow but keep their shape.
+  scene.add(new THREE.HemisphereLight('#ffe4c8', '#1a1012', 0.26));
+
+  // Floor: slightly glossy, catching the pool.
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(40, 64),
+    new THREE.MeshStandardMaterial({ color: '#1c1718', roughness: 0.38, metalness: 0.05 }));
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  scene.add(floor, turntable(radius + CABINET.depth * 0.75));
+
+  // The lamp: fixture, spotlight, beam and pool, all over the front position.
+  const lampPos = new THREE.Vector3(0, LAMP_Y, radius + LAMP_FORWARD);
+  const lamp = lampFixture();
+  lamp.position.copy(lampPos);
+  const spot = new THREE.SpotLight('#fff1dd', 55, 0, 0.5, 0.65, 2);
+  spot.position.copy(lampPos).add(new THREE.Vector3(0, 0.08, 0));
+  spot.target.position.set(0, 0.75, radius + 0.1);
+  spot.castShadow = true;
+  spot.shadow.mapSize.set(1024, 1024);
+  spot.shadow.camera.near = 0.5;
+  spot.shadow.camera.far = 8;
+  spot.shadow.bias = -0.0004;
+  spot.shadow.normalBias = 0.02;
+  spot.shadow.radius = 4;
+  const beamH = LAMP_Y - 0.02;
+  const beam = beamCone(beamH, 1.45);
+  // Beam axis from the lamp mouth down to the spot's floor point.
+  const beamFoot = new THREE.Vector3(0, 0, radius + 0.05);
+  beam.position.set(0, beamH / 2, (lampPos.z + beamFoot.z) / 2);
+  beam.rotation.x = Math.atan2(lampPos.z - beamFoot.z, beamH);
+  const pool = lightPool(3.6);
+  pool.position.set(0, 0.004, radius + 0.15);
+  scene.add(lamp, spot, spot.target, beam, pool);
+
+  // The ring: cabinets facing outward on the turntable.
+  const ring = new THREE.Group();
+  scene.add(ring);
+  let loaded = 0;
+  onProgress?.(0, count);
+  const covers = await Promise.all(games.map(async (g) => {
+    let tex = null;
+    if (g.cover) tex = await loadCover(g.cover).catch(() => null);
+    onProgress?.(++loaded, count);
+    return tex;
+  }));
+  const colors = games.map((g) => toColor(g.cabinet));
+  const cabinets = games.map((g, i) => {
+    const cab = buildCabinet({ color: g.cabinet, marquee: g.marquee, cover: covers[i], monogram: g.monogram, reducedMotion });
+    const a = (i * 2 * Math.PI) / count;
+    cab.position.set(radius * Math.sin(a), 0, radius * Math.cos(a));
+    cab.rotation.y = a;
+    cab.userData.gameIndex = i;
+    cab.traverse((o) => {
+      if (!o.isMesh) return;
+      const glow = o === cab.userData.screen || o.material?.blending === THREE.AdditiveBlending;
+      o.castShadow = !glow;
+      o.receiveShadow = !glow;
+    });
+    ring.add(cab);
+    return cab;
+  });
+
+  // --- Camera shots --------------------------------------------------------
+
+  const camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 60);
+
+  // Ring shot: back and a little above, pulled back until the whole ring and
+  // the lamp fit the frame at this aspect.
+  function ringPose(aspect) {
+    const target = new THREE.Vector3(0, 1.45, radius * 0.25);
+    // Portrait is bound by width and pulls far back: keep the camera low
+    // there so it stays below the lamp and sees into the lit shade.
+    const tilt = aspect >= 1 ? 0.15 : 0.05;
+    const dir = new THREE.Vector3(0, Math.sin(tilt), Math.cos(tilt));
+    const pts = [new THREE.Vector3(0, LAMP_Y + 0.45, lampPos.z)];
+    const r = radius + CABINET.width / 2 + 0.05;
+    for (let k = 0; k < 24; k++) {
+      const a = (k / 24) * 2 * Math.PI;
+      for (const y of [0, CABINET.height]) pts.push(new THREE.Vector3(r * Math.sin(a), y, r * Math.cos(a)));
+    }
+    const cam = new THREE.PerspectiveCamera(FOV, aspect, 0.05, 60);
+    const fits = (d) => {
+      cam.position.copy(target).addScaledVector(dir, d);
+      cam.lookAt(target);
+      cam.updateMatrixWorld();
+      return pts.every((p) => {
+        const v = p.clone().project(cam);
+        return Math.abs(v.x) <= 0.96 && Math.abs(v.y) <= 0.94 && v.z < 1;
+      });
+    };
+    let lo = 2, hi = 60;
+    for (let k = 0; k < 30; k++) { const mid = (lo + hi) / 2; if (fits(mid)) hi = mid; else lo = mid; }
+    return { pos: target.clone().addScaledVector(dir, hi), target };
+  }
+
+  // Close shot: in front of the front cabinet's screen, along its normal, at
+  // a distance where the screen fills CLOSE_FILL of the smaller dimension.
+  function closePose(aspect) {
+    const ref = cabinets[0];
+    const u = ref.userData;
+    const q = new THREE.Quaternion();
+    u.screen.getWorldQuaternion(q);
+    const cabQ = ref.getWorldQuaternion(new THREE.Quaternion());
+    // Screen orientation relative to its cabinet, placed at the front position.
+    const local = cabQ.clone().invert().multiply(q);
+    const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(local);
+    const centre = u.screenCenter.clone().add(new THREE.Vector3(0, 0, radius));
+    const tanV = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+    const { w, h } = u.screenSize;
+    const dV = h / 2 / (CLOSE_FILL * tanV);
+    const dH = w / 2 / (CLOSE_FILL * tanV * aspect);
+    const d = aspect >= 1 ? Math.max(dV, w / 2 / (0.92 * tanV * aspect)) : Math.max(dH, h / 2 / (0.92 * tanV));
+    const target = centre.clone().add(new THREE.Vector3(0, EYE_LIFT * 0.5, 0));
+    const pos = centre.clone().addScaledVector(normal, d).add(new THREE.Vector3(0, EYE_LIFT, 0));
+    return { pos, target };
+  }
+
+  // --- Animation state -----------------------------------------------------
+
+  const view = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
+  const turnAnim = { target: 0, x0: 0, v0: 0, t0: 0, angle: 0, vel: 0 };
+  const camAnim = { shot: 'ring', from: null, t0: -Infinity, blend: 0, blendFrom: 0 };
+
+  // Poses depend only on shot and aspect: cache them, the ring fit is a search.
+  const poses = new Map();
+  const poseFor = (shot) => {
+    const key = `${shot}:${camera.aspect.toFixed(4)}`;
+    if (!poses.has(key)) {
+      if (poses.size > 8) poses.clear();
+      poses.set(key, shot === 'close' ? closePose(camera.aspect) : ringPose(camera.aspect));
+    }
+    return poses.get(key);
+  };
+
+  function resize() {
+    const width = canvas.clientWidth || 1, height = canvas.clientHeight || 1;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    if (performance.now() - camAnim.t0 >= CAMERA_MS) {
+      const p = poseFor(camAnim.shot);
+      view.pos.copy(p.pos);
+      view.target.copy(p.target);
+    }
+  }
+
+  function show({ step, shot }) {
+    const now = performance.now();
+    const goal = ringAngle(step, count);
+    if (reducedMotion) {
+      Object.assign(turnAnim, { target: goal, x0: 0, v0: 0, t0: now, angle: goal, vel: 0 });
+    } else {
+      Object.assign(turnAnim, { target: goal, x0: turnAnim.angle - goal, v0: turnAnim.vel, t0: now });
+    }
+    if (shot !== camAnim.shot || reducedMotion) {
+      camAnim.shot = shot;
+      camAnim.from = { pos: view.pos.clone(), target: view.target.clone() };
+      camAnim.blendFrom = camAnim.blend;
+      camAnim.t0 = reducedMotion ? -Infinity : now;
+    }
+    update(now);
+  }
+
+  const tint = new THREE.Color();
+  function update(now) {
+    // Ring.
+    if (!reducedMotion) {
+      const s = spring(turnAnim.x0, turnAnim.v0, (now - turnAnim.t0) / 1000);
+      turnAnim.angle = turnAnim.target + s.x;
+      turnAnim.vel = s.v;
+      if (Math.abs(s.x) < 1e-5 && Math.abs(s.v) < 1e-4) { turnAnim.angle = turnAnim.target; turnAnim.vel = 0; }
+    }
+    ring.rotation.y = turnAnim.angle;
+
+    // Camera.
+    const k = Math.min(1, (now - camAnim.t0) / CAMERA_MS);
+    const e = easeInOut(k);
+    const goal = poseFor(camAnim.shot);
+    if (k >= 1 || !camAnim.from) {
+      view.pos.copy(goal.pos);
+      view.target.copy(goal.target);
+    } else {
+      view.pos.lerpVectors(camAnim.from.pos, goal.pos, e);
+      view.target.lerpVectors(camAnim.from.target, goal.target, e);
+    }
+    camAnim.blend = lerp(camAnim.blendFrom, camAnim.shot === 'close' ? 1 : 0, k >= 1 ? 1 : e);
+    camera.position.copy(view.pos);
+    camera.lookAt(view.target);
+    // Fog hides the floor's far edge; it follows the camera so a portrait
+    // pull-back does not fog the ring itself.
+    const reach = Math.hypot(camera.position.x, camera.position.z);
+    scene.fog.near = reach - radius * 0.2;
+    scene.fog.far = reach + radius + 4;
+
+    // Which cabinet is at the front, as a continuous position on the ring.
+    const front = (-turnAnim.angle * count) / (2 * Math.PI);
+    const i0 = Math.floor(front), f = front - i0;
+    const a = ((i0 % count) + count) % count, b = (a + 1) % count;
+    tint.copy(colors[a]).lerp(colors[b], f);
+    pool.material.uniforms.uColor.value.copy(WARM).lerp(tint, 0.7);
+    beam.material.uniforms.uColor.value.copy(WARM).lerp(tint, 0.18);
+    // Stepping up puts the camera inside the beam: fade it so it does not haze the screen.
+    beam.material.uniforms.uStrength.value = 0.05 * (1 - 0.9 * camAnim.blend);
+    spot.color.copy(WARM).lerp(tint, 0.12);
+
+    const t = now / 1000;
+    cabinets.forEach((cab, i) => {
+      let d = Math.abs(i - front) % count;
+      d = Math.min(d, count - d);
+      const power = d <= 1 ? lerp(1, 0.6, d) : d <= 2 ? lerp(0.6, 0.35, d - 1) : 0.35;
+      cab.userData.setPower(power);
+      cab.userData.screen.material.uniforms.uFocus.value = camAnim.blend * Math.max(0, 1 - d);
+      cab.userData.tick(t);
+    });
+  }
+
+  // --- Loop, visibility, context loss ---------------------------------------
+
+  const lost = [];
+  const onContextLost = () => { for (const fn of lost) fn(); };
+  canvas.addEventListener('webglcontextlost', onContextLost);
+
+  const loop = () => { update(performance.now()); renderer.render(scene, camera); };
+  const onVisibility = () => renderer.setAnimationLoop(document.hidden ? null : loop);
+  document.addEventListener('visibilitychange', onVisibility);
+
+  resize();
+  show({ step: 0, index: 0, shot: 'ring' });
+  onVisibility();
+
+  const raycaster = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+
+  return {
+    show,
+    resize,
+    pickAt(clientX, clientY) {
+      const r = canvas.getBoundingClientRect();
+      if (!r.width || !r.height) return null;
+      ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+      camera.updateMatrixWorld();
+      ring.updateMatrixWorld(true);
+      raycaster.setFromCamera(ndc, camera);
+      const hit = raycaster.intersectObjects(cabinets, true)[0];
+      for (let o = hit?.object; o; o = o.parent) if (o.userData?.gameIndex !== undefined) return o.userData.gameIndex;
+      return null;
+    },
+    onLost(fn) { lost.push(fn); },
+    dispose() {
+      renderer.setAnimationLoop(null);
+      document.removeEventListener('visibilitychange', onVisibility);
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      disposeTree(scene);
+      renderer.dispose();
+      lost.length = 0;
+    },
+    debug: { camera, ring, cabinets, renderer },
+  };
+}

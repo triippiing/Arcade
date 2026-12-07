@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scene test page</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bungee&family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  html, body { margin: 0; height: 100%; background: #141113; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+<script type="importmap">{"imports":{"three":"../../assets/vendor/three/three.module.min.js"}}</script>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<script type="module">
+// Test page for Task 5: the whole scene with five fixture games and their
+// real covers. ?reduced=1 boots it with reduced motion.
+import * as THREE from 'three';
+import { createArcadeScene } from '../../assets/js/scene.js';
+
+const fixture = (slug, title, cabinet, marquee, monogram) => ({
+  slug, title, marquee, cabinet, monogram,
+  cover: `../../games/${slug}/cover.png`,
+  isNew: false, href: `../../games/${slug}/`, blurb: '', tags: [], controls: '',
+});
+const games = [
+  fixture('fcm5-brick-build', 'FCM5 Brick Build', '#0f62fe', 'FCM5 Brick Build', 'FB'),
+  fixture('mini-golf', 'Mini Golf', '#1f9d55', 'Mini Golf', 'MG'),
+  fixture('safeguarded-copy-halloween', 'SGC Halloween', '#f26b1d', 'SGC Halloween', 'SC'),
+  fixture('apple-bobbing', 'Apple Bobbing', '#c8243b', 'Apple Bobbing', 'AB'),
+  fixture('safeguarded-copy', 'SGC Game', '#0f9e8e', 'SGC Game', 'SC'),
+];
+
+const canvas = document.getElementById('scene');
+const reducedMotion = new URLSearchParams(location.search).has('reduced');
+
+// Project a point in the screen mesh's local space to canvas pixels.
+function toCanvas(screen, x, y) {
+  const { camera } = window.scene.debug;
+  camera.updateMatrixWorld();
+  screen.updateWorldMatrix(true, false);
+  const v = new THREE.Vector3(x, y, 0).applyMatrix4(screen.matrixWorld).project(camera);
+  return { x: (v.x + 1) / 2 * canvas.clientWidth, y: (1 - v.y) / 2 * canvas.clientHeight };
+}
+
+window.project = (i) => {
+  const screen = window.scene.debug.cabinets[i].userData.screen;
+  return { ...toCanvas(screen, 0, 0), w: canvas.clientWidth, h: canvas.clientHeight };
+};
+
+window.screenRect = (i) => {
+  const cab = window.scene.debug.cabinets[i];
+  const { w, h } = cab.userData.screenSize;
+  const pts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) =>
+    toCanvas(cab.userData.screen, sx * w / 2, sy * h / 2));
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  return {
+    minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys),
+    w: canvas.clientWidth, h: canvas.clientHeight,
+  };
+};
+
+window.clientOf = (i) => {
+  const p = window.project(i), r = canvas.getBoundingClientRect();
+  return { x: r.left + p.x, y: r.top + p.y };
+};
+
+window.ringAngle = () => window.scene.debug.ring.rotation.y;
+window.cameraPose = () => window.scene.debug.camera.position.toArray();
+window.frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+
+// Sample [time ms, ring angle] every frame for ms, calling show(at[k].state)
+// when at[k].t has passed.
+window.sample = (ms, at) => new Promise((resolve) => {
+  const t0 = performance.now(), out = [], plan = [...at];
+  const tick = () => {
+    const t = performance.now() - t0;
+    while (plan.length && plan[0].t <= t) window.scene.show(plan.shift().state);
+    out.push([t, window.ringAngle()]);
+    if (t < ms) requestAnimationFrame(tick); else resolve(out);
+  };
+  tick();
+});
+
+await document.fonts.load('40px Bungee');
+window.progress = [];
+window.scene = await createArcadeScene(canvas, games, {
+  reducedMotion,
+  onProgress: (loaded, total) => window.progress.push([loaded, total]),
+});
+window.ready = true;
+</script>
+</body>
+</html>

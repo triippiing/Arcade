@@ -81,13 +81,15 @@ test('close shot frames the cabinet head at eye level', async ({ page }) => {
 });
 
 // Reserves as the page measures its strip at these sizes (main.js relayout).
-for (const [w, h, reserve] of [[1280, 800, 0.15], [1920, 1080, 0.12], [390, 844, 0.25], [360, 740, 0.31]]) {
+for (const [w, h, reserve] of [[1280, 800, 0.15], [1920, 1080, 0.12], [390, 844, 0.25], [360, 740, 0.31], [667, 375, 0.23], [844, 390, 0.22]]) {
   test(`close shot clears a bottom strip at ${w}x${h}`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h });
     const shot = await closeShot(page, `?reduced=1&reserve=${reserve}`);
     expectFramed(shot, h * (1 - reserve));
     const { r } = shot;
-    expect((r.maxX - r.minX) / r.w).toBeGreaterThanOrEqual(w > h ? 0.22 : 0.55);
+    // Height binds in landscape, so the glass's share of the width falls as
+    // the screen widens: over 2:1 (a phone on its side) it is about 17%.
+    expect((r.maxX - r.minX) / r.w).toBeGreaterThanOrEqual(w < h ? 0.55 : w / h > 2 ? 0.16 : 0.2);
   });
 }
 

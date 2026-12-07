@@ -379,7 +379,10 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
   const turnAnim = { target: 0, x0: 0, v0: 0, t0: 0, angle: 0, vel: 0 };
   const camAnim = { shot: 'ring', from: null, t0: -Infinity, blend: 0, blendFrom: 0 };
 
-  // Poses depend only on shot and aspect: cache them, the ring fit is a search.
+  // Poses depend only on the shot and the aspect of the framed area, so the
+  // cache is keyed on those: camera.aspect is that area's aspect (width over
+  // the height above the strip, see resize), so a change in the strip's
+  // reserve changes the key too. Cached because the ring fit is a search.
   const poses = new Map();
   const poseFor = (shot) => {
     const key = `${shot}:${camera.aspect.toFixed(4)}`;

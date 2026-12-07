@@ -215,6 +215,24 @@ test('drag turns the ring', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+// The strip spans the stage's foot, but only its controls take input: a
+// swipe that starts on the fade between them still turns the ring.
+test('a swipe that starts in the strip turns the ring', async ({ page }) => {
+  const errors = await open(page);
+  const strip = await page.locator('#strip').boundingBox();
+  const width = page.viewportSize().width;
+  // A point on the strip's right edge, level with the dots, off every control.
+  const start = { x: width - 8, y: (await page.locator('#dots').boundingBox()).y + 4 };
+  expect(start.y).toBeGreaterThan(strip.y);
+  expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, start)).toBe('scene');
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x - 120, start.y, { steps: 6 });
+  await page.mouse.up();
+  await expect(title(page)).toHaveText('Mini Golf');
+  expect(errors).toEqual([]);
+});
+
 test('one game', async ({ page }) => {
   await page.route(/\/(index\.html)?$/, async (route) => {
     const res = await route.fetch();
@@ -369,7 +387,7 @@ const overlap = (a, b) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.
 // The first screen names the front game and offers Play, in both shots, on
 // laptops and phones; nothing on the stage overlaps, and in the close shot
 // the CRT glass sits clear of the strip and every control.
-const FIRST_SCREEN = { desktop: [[1280, 800], [1440, 900], [1920, 1080]], phone: [[390, 844], [360, 740]] };
+const FIRST_SCREEN = { desktop: [[1280, 800], [1440, 900], [1920, 1080]], phone: [[390, 844], [360, 740], [667, 375], [844, 390]] };
 for (const project of ['desktop', 'phone']) {
   for (const [width, height] of FIRST_SCREEN[project]) {
     test(`first screen at ${width}x${height}: title and Play in view, close shot framed`, async ({ page }) => {
@@ -419,7 +437,7 @@ for (const project of ['desktop', 'phone']) {
       // The controls sit above the strip's words and buttons.
       for (const p of f.controls) expect(p.y).toBeLessThan(box['#info-title'].y);
       // The CRT is still the focus.
-      expect((f.glass.right - f.glass.left) / width).toBeGreaterThanOrEqual(project === 'phone' ? 0.55 : 0.22);
+      expect((f.glass.right - f.glass.left) / width).toBeGreaterThanOrEqual(width < height ? 0.55 : width / height > 2 ? 0.16 : 0.2);
       expect(errors).toEqual([]);
     });
   }

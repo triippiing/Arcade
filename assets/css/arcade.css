@@ -390,7 +390,13 @@ main { padding-top: 2.5rem; }
   pointer-events: none;
 }
 
-.strip > * { pointer-events: auto; }
+/* Only the controls take input: the dots row and the title row span the
+   width, so they pass taps and swipes through to the scene. */
+.dots,
+.strip-row { pointer-events: none; }
+.dot,
+.strip .play,
+.strip .nav-btn { pointer-events: auto; }
 
 .strip-row {
   display: flex;
@@ -446,10 +452,12 @@ main { padding-top: 2.5rem; }
   width: 10px;
   height: 10px;
   border-radius: 5px;
-  background: #5a4f54;
+  background: #8b7d83;
+  /* A dark ring keeps the dots readable over a lit cabinet in the close shot. */
+  box-shadow: 0 0 0 2px rgb(20 17 19 / 0.7);
 }
 
-.dot:hover::before { background: #7a6c72; }
+.dot:hover::before { background: #a89aa0; }
 .dot[aria-current='true']::before { width: 28px; background: var(--dot, var(--ink)); }
 
 /* Info panel for the front game, below the first screen: the blurb left,
@@ -545,6 +553,36 @@ main { padding-top: 2.5rem; }
   .strip-actions .nav-btn { padding: 0 1.125rem; }
 
   .info { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; padding-top: 1.75rem; }
+}
+
+/* Short screens (a phone on its side): one slim row, smaller dots and
+   arrows, so the strip keeps to about a third of the height. */
+@media (max-height: 500px) {
+  .strip { padding: 0.75rem max(1rem, 4%) max(0.625rem, env(safe-area-inset-bottom)); }
+
+  .strip-row {
+    flex-direction: row;
+    align-items: center;
+    text-align: left;
+    gap: 0.5rem 1rem;
+  }
+
+  .strip-title { font-size: 1.125rem; }
+  .strip-title .badge { vertical-align: 0.15em; }
+  .strip-actions .play { flex: none; min-height: 40px; padding: 0 1rem; font-size: 0.9375rem; }
+  .strip-actions .nav-btn { min-height: 40px; padding: 0 0.875rem; font-size: 0.9375rem; }
+
+  .dots { margin-bottom: 0; }
+  .dot { width: 36px; height: 24px; }
+
+  #prev,
+  #next {
+    width: 40px;
+    height: 40px;
+    margin-top: -20px;
+  }
+
+  #back { top: max(0.625rem, env(safe-area-inset-top)); min-height: 40px; }
 }
 
 @media (prefers-reduced-motion: no-preference) {

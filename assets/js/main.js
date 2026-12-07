@@ -11,8 +11,9 @@ root.classList.add('js');
 const $ = (id) => document.getElementById(id);
 const DRAG_PX = 40;   // horizontal travel that counts as a swipe
 const TAP_PX = 10;    // more travel than this is not a tap
+const LAUNCH_MS = 160; // a launch waits this long, so the press shows first
 
-window.__arcade = { ready: false, state: null, frontIndex: () => null, pickAt: () => null };
+window.__arcade = { ready: false, state: null, lastAction: null, frontIndex: () => null, pickAt: () => null };
 
 // three r186 renders with WebGL 2 only: a WebGL 1-only browser gets the list.
 function webglAvailable() {
@@ -220,14 +221,57 @@ async function boot() {
     }
   });
 
+  // In the close shot a tap works the front cabinet's controls; a tap on the
+  // cabinet off every control does nothing; a tap off the cabinet goes back.
+  // In the ring shot a tap on a side cabinet turns to it and on the front one
+  // steps up.
   function tap(x, y) {
     if (state.shot === 'close') {
-      if (!scene.hitsScreen(x, y)) apply(back(state));
+      const action = scene.pickControl(x, y);
+      if (action) act(action);
+      else if (!scene.hitsFront(x, y)) apply(back(state));
       return;
     }
     const i = scene.pickAt(x, y);
     if (i === null) return;
     apply(i === state.index ? stepUp(state) : goTo(state, i));
+  }
+
+  // A cabinet control's action, with its press shown on the cabinet first.
+  function act(action) {
+    if (launching) return;
+    window.__arcade.lastAction = action;
+    scene.press(action);
+    if (action === 'play') launch();
+    else if (action === 'back') apply(back(state));
+    else if (action === 'prev' || action === 'next') apply(turn(state, action === 'next' ? 1 : -1));
+  }
+
+  // Goes to the front game the way its Play link does (games/<slug>/,
+  // resolved against the page), a moment after the press so it shows.
+  let launching = false;
+  function launch() {
+    launching = true;
+    const href = els.play.href;
+    setTimeout(() => window.location.assign(href), LAUNCH_MS);
+  }
+  // Coming back from a game through the history restores this page as it was.
+  on(window, 'pageshow', () => { launching = false; });
+
+  // Desktop: a pointer cursor over whatever a click would work.
+  let hoverAt = null, hoverFrame = 0;
+  on(canvas, 'pointermove', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    hoverAt = { x: e.clientX, y: e.clientY };
+    if (!hoverFrame) hoverFrame = requestAnimationFrame(updateCursor);
+  });
+  on(canvas, 'pointerleave', () => { hoverAt = null; canvas.style.cursor = ''; });
+  function updateCursor() {
+    hoverFrame = 0;
+    if (!alive || !hoverAt) return;
+    const { x, y } = hoverAt;
+    const live = state.shot === 'close' ? scene.pickControl(x, y) !== null : scene.pickAt(x, y) !== null;
+    canvas.style.cursor = live ? 'pointer' : '';
   }
 
   // --- Ready -----------------------------------------------------------------
@@ -247,6 +291,8 @@ async function boot() {
       return alive ? scene.pickAt(r.left + r.width / 2, r.top + r.height / 2) : null;
     },
     pickAt: (x, y) => (alive ? scene.pickAt(x, y) : null),
+    pickControl: (x, y) => (alive ? scene.pickControl(x, y) : null),
+    press: (action) => { if (alive) scene.press(action); },
     debug: scene.debug,   // test-only: camera, ring, cabinets
   });
 }

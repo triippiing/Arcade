@@ -14,7 +14,14 @@ const FOV = 36;
 const TURN = { omega: 8.6, zeta: 0.72 };   // ring spring: ~0.7 s, ~4% overshoot
 const CAMERA_MS = 800;
 const CLOSE_TILT = 0.06;      // radians: the close shot looks this far down, near level, at player eye height
-const CLOSE_MARGIN = 0.025;   // metres kept clear round the cabinet's top and sides in the close shot
+const CLOSE_MARGIN = 0.025;
+// Control presses: a button travels in and lights, the stick tilts, the coin
+// slots glow brighter. Seconds down, held, back up; reduced motion holds the
+// pressed state for PRESS.still, then rests, with no motion between.
+const PRESS = { down: 0.06, hold: 0.12, up: 0.16, still: 0.25 };
+const PRESS_TRAVEL = 0.006;   // metres a button cap goes in
+const PRESS_LIGHT = 0.9;      // a pressed cap's emissiveIntensity
+const PRESS_TILT = 0.38;      // radians the stick leans   // metres kept clear round the cabinet's top and sides in the close shot
 const FRONT_MIN = 0.36;       // portrait ring shot: front cabinet's share of the height
 const FRONT_MIN_WIDE = 0.48;  // landscape ring shot: the same, wider frame
 const RING_TARGET_Y = 1.74;    // landscape ring shot aims here on the front column
@@ -501,6 +508,52 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     if (reducedMotion) requestRender();
   }
 
+  // --- Control presses -------------------------------------------------------
+
+  // pressed: { cab, part ('start' | 'back' | 'stick' | 'coin'), sign, t0 }.
+  let pressed = null, pressTimer = 0, lastPick = null;
+  const capRest = new Map();
+  function pressAmount(t) {
+    if (reducedMotion) return 1;
+    if (t < PRESS.down) return t / PRESS.down;
+    if (t < PRESS.down + PRESS.hold) return 1;
+    return Math.max(0, 1 - (t - PRESS.down - PRESS.hold) / PRESS.up);
+  }
+  function poseControl({ cab, part, sign }, p) {
+    const c = cab.userData.controls;
+    if (part === 'start' || part === 'back') {
+      const cap = c[part];
+      if (!capRest.has(cap)) capRest.set(cap, cap.position.z);
+      cap.position.z = capRest.get(cap) - PRESS_TRAVEL * p;
+      cap.material.emissiveIntensity = PRESS_LIGHT * p;
+    } else if (part === 'stick') {
+      c.stick.rotation.y = sign * PRESS_TILT * p;
+    } else if (part === 'coin') {
+      cab.userData.coinBoost = p;
+    }
+  }
+  // Which part a press of `action` moves on the front cabinet: the control
+  // last picked there if it gives that action (the coin slot, say), else the
+  // obvious one (a screen tap or a key press moves START).
+  function pressPart(action) {
+    if (action === 'back') return 'back';
+    if (action === 'prev' || action === 'next') return 'stick';
+    if (lastPick?.cab === cabinets[frontIndex] && lastPick.action === action && lastPick.part === 'coin') return 'coin';
+    return 'start';
+  }
+  function press(action) {
+    if (!['play', 'back', 'prev', 'next'].includes(action)) return;
+    if (pressed) poseControl(pressed, 0);
+    pressed = { cab: cabinets[frontIndex], part: pressPart(action), sign: action === 'prev' ? -1 : 1, t0: performance.now() };
+    lastPick = null;
+    update(performance.now());
+    if (reducedMotion) {
+      requestRender();
+      clearTimeout(pressTimer);
+      pressTimer = setTimeout(() => { pressTimer = 0; requestRender(); }, PRESS.still * 1000 + 30);
+    }
+  }
+
   // Attract mode: null cycles; 'cover' or 'howto' holds every CRT on that page.
   let forcedPage = null, forcedSub = 0;
   const tint = new THREE.Color();
@@ -544,6 +597,13 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     // Stepping up puts the camera inside the beam: fade it so it does not haze the screen.
     beam.material.uniforms.uStrength.value = 0.05 * (1 - 0.9 * camAnim.blend);
     spot.color.copy(WARM).lerp(tint, 0.12);
+
+    if (pressed) {
+      const t = (now - pressed.t0) / 1000;
+      const done = t >= (reducedMotion ? PRESS.still : PRESS.down + PRESS.hold + PRESS.up);
+      poseControl(pressed, done ? 0 : pressAmount(t));
+      if (done) pressed = null;
+    }
 
     const t = now / 1000;
     cabinets.forEach((cab, i) => {
@@ -618,9 +678,65 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     return true;
   }
 
+  // The front cabinet's nearest solid surface under a client point, with the
+  // ring where it is heading: rapid stick moves land where the next cabinet's
+  // stick will be, not on one sliding past. Glow overlays (the CRT halo) do
+  // not count.
+  function frontHit(clientX, clientY) {
+    const r = canvas.getBoundingClientRect();
+    if (clientX < r.left || clientX > r.right || clientY < r.top || clientY > r.bottom) return null;
+    const kept = ring.rotation.y;
+    ring.rotation.y = turnAnim.target;
+    try {
+      if (!aim(clientX, clientY)) return null;
+      for (const h of raycaster.intersectObject(cabinets[frontIndex], true)) {
+        if (h.object.material?.blending !== THREE.AdditiveBlending) return h;
+      }
+      return null;
+    } finally {
+      ring.rotation.y = kept;
+      ring.updateMatrixWorld(true);
+    }
+  }
+  const pivot = new THREE.Vector3();
+  function pickControl(clientX, clientY) {
+    lastPick = null;
+    if (camAnim.shot !== 'close') return null;
+    const hit = frontHit(clientX, clientY);
+    const cab = cabinets[frontIndex];
+    let o = hit?.object;
+    while (o && o !== cab && !o.userData?.action) o = o.parent;
+    const action = o?.userData?.action;
+    if (!action) return null;
+    const part = o.name || action;
+    let result = action;
+    if (action === 'stick') {
+      // Left or right of the stick's pivot on screen.
+      const kept = ring.rotation.y;
+      ring.rotation.y = turnAnim.target;
+      ring.updateMatrixWorld(true);
+      o.getWorldPosition(pivot).project(camera);
+      ring.rotation.y = kept;
+      ring.updateMatrixWorld(true);
+      const r = canvas.getBoundingClientRect();
+      result = clientX < r.left + ((pivot.x + 1) / 2) * r.width ? 'prev' : 'next';
+    }
+    lastPick = { cab, part, action: result };
+    return result;
+  }
+
   return {
     show,
     resize,
+    // Close shot only: the front cabinet's control under a client point, as
+    // 'play' (START, the screen, the coin slot), 'back', 'prev' or 'next' (the
+    // stick's left or right half), else null.
+    pickControl,
+    // Close shot: whether a client point lands on the front cabinet at all.
+    hitsFront: (clientX, clientY) => frontHit(clientX, clientY) !== null,
+    // Feedback for an action on the front cabinet: START (or the coin slot,
+    // if that was picked) goes in and lights, BACK likewise, the stick tilts.
+    press,
     // Share of the canvas height (0 to 0.6) covered by the page's strip; call resize() after.
     setReserve(r) { reserve = Math.min(0.6, Math.max(0, Number(r) || 0)); },
     pickAt(clientX, clientY) {
@@ -640,6 +756,7 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
       renderer.setAnimationLoop(null);
       cancelAnimationFrame(pending);
       clearTimeout(attractTimer);
+      clearTimeout(pressTimer);
       io?.disconnect();
       document.removeEventListener('visibilitychange', schedule);
       canvas.removeEventListener('webglcontextlost', onContextLost);

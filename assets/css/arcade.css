@@ -281,7 +281,7 @@ main { padding-top: 2.5rem; }
   width: 100%;
   height: 100%;
   opacity: 0;
-  cursor: pointer;
+  /* main.js shows a pointer over what a click works (cabinets, controls). */
   /* Vertical swipes scroll the page; horizontal ones turn the ring. Pinch
      zoom stays with the browser where pan-y pinch-zoom is understood. */
   touch-action: pan-y;

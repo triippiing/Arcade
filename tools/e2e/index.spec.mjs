@@ -15,6 +15,47 @@ async function open(page) {
 }
 
 const title = (page) => page.locator('#info-title');
+
+// Routes every games/** request to a stub page and records the URLs, so a
+// launch is seen without loading the game.
+function trapGames(page) {
+  const urls = [];
+  page.route('**/games/**', (route) => {
+    urls.push(route.request().url());
+    return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>game</title>' });
+  });
+  return { urls };
+}
+
+// Lets the close-shot dolly finish and a frame land.
+async function settle(page) {
+  await page.waitForTimeout(1100);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+}
+
+// A part of the front cabinet as a client point: a control ('start', 'back',
+// 'coin', 'screen', 'stick'), or 'marquee'. For the stick, dx shifts the
+// point across the ball by that share of its radius (-1 left, +1 right).
+const partPoint = (page, name, dx = 0) => page.evaluate(({ name, dx }) => {
+  const { camera, cabinets } = window.__arcade.debug;
+  const cab = cabinets[window.__arcade.state.index];
+  const u = cab.userData;
+  const obj = name === 'marquee' ? u.marquee
+    : name === 'stick' ? u.framePoints[0]
+    : name === 'coin' ? u.controls.coin.children.find((o) => o.geometry?.type === 'PlaneGeometry')
+    : u.controls[name];
+  const r = document.getElementById('scene').getBoundingClientRect();
+  camera.updateMatrixWorld();
+  cab.updateWorldMatrix(true, true);
+  const v = obj.localToWorld(obj.position.clone().set(dx * 0.022, 0, 0)).project(camera);
+  return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height };
+}, { name, dx });
+
+async function stepUpAndSettle(page) {
+  await page.click('#stepup');
+  await expect(page.locator('html')).toHaveClass(/\bshot-close\b/);
+  await settle(page);
+}
 const currentDots = (page) => page.locator('#dots button[aria-current="true"]');
 const isClose = (page) => page.evaluate(() => document.documentElement.classList.contains('shot-close'));
 
@@ -154,7 +195,7 @@ test('play link goes to the game', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test('tap the front cabinet steps up; tap outside the screen goes back', async ({ page }) => {
+test('tap the front cabinet steps up; tap off the cabinet goes back', async ({ page }) => {
   const errors = await open(page);
   const box = await page.locator('#scene').boundingBox();
   // Find the front cabinet along the canvas's middle row.
@@ -167,12 +208,15 @@ test('tap the front cabinet steps up; tap outside the screen goes back', async (
   expect(hit).not.toBeNull();
   await page.mouse.click(hit.x, hit.y);
   await expect(page.locator('html')).toHaveClass(/\bshot-close\b/);
-  await page.waitForTimeout(1000);
-  // On the screen: nothing happens.
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-  await page.waitForTimeout(200);
+  await settle(page);
+  // On the cabinet but off every control (the marquee): nothing happens.
+  const games = trapGames(page);
+  const m = await partPoint(page, 'marquee');
+  await page.mouse.click(m.x, m.y);
+  await page.waitForTimeout(300);
   expect(await isClose(page)).toBe(true);
-  // Outside the screen (the stage's top-left corner): back to the ring.
+  expect(games.urls).toEqual([]);
+  // Outside the cabinet (the stage's top-left corner): back to the ring.
   await page.mouse.click(box.x + 4, box.y + 4);
   await expect(page.locator('html')).not.toHaveClass(/\bshot-close\b/);
   expect(errors).toEqual([]);
@@ -508,4 +552,167 @@ test('stage controls are hidden while the scene loads', async ({ page }) => {
   release();
   await page.waitForFunction(() => window.__arcade?.ready === true, null, { timeout: 10000 });
   await expect(page.locator('#stepup')).toBeVisible();
+});
+
+// --- Cabinet controls in the close shot ------------------------------------
+
+for (const part of ['start', 'screen', 'coin']) {
+  test(`${part} launches the front game`, async ({ page }) => {
+    const errors = await open(page);
+    const games = trapGames(page);
+    await page.locator('#dots button').nth(1).click();
+    await stepUpAndSettle(page);
+    if (part === 'coin') {
+      // The coin door sits below the close shot's frame on landscape screens
+      // (Jack's eye-level framing); on a phone it is in frame, under the
+      // page's strip until Task 3 hides it.
+      test.skip(test.info().project.name !== 'phone', 'coin slot is in frame on a phone');
+      await page.locator('#strip').evaluate((el) => { el.style.visibility = 'hidden'; });
+    }
+    const p = await partPoint(page, part);
+    expect(await page.evaluate(({ x, y }) => window.__arcade.pickControl(x, y), p)).toBe('play');
+    // games/<slug>/, relative to the page.
+    const want = new URL(`games/${await slugOf(page, 1)}/`, page.url()).href;
+    await page.mouse.click(p.x, p.y);
+    await page.waitForURL(want, { timeout: 5000 });
+    expect(games.urls).toEqual([want]);
+    expect(errors).toEqual([]);
+  });
+}
+
+// The game list's slug for game i.
+const slugOf = (page, i) => page.evaluate((k) => document.querySelectorAll('#games .game')[k].dataset.slug, i);
+
+test('BACK returns to the ring', async ({ page }) => {
+  const errors = await open(page);
+  await stepUpAndSettle(page);
+  const p = await partPoint(page, 'back');
+  await page.mouse.click(p.x, p.y);
+  await expect(page.locator('html')).not.toHaveClass(/\bshot-close\b/);
+  expect(await page.evaluate(() => window.__arcade.lastAction)).toBe('back');
+  await expect(page.locator('#announce')).toHaveText(FIRST);
+  expect(errors).toEqual([]);
+});
+
+test('stick right moves to the next game, stick left wraps back, both stay close', async ({ page }) => {
+  const errors = await open(page);
+  await stepUpAndSettle(page);
+  const right = await partPoint(page, 'stick', 0.6);
+  expect(await page.evaluate(({ x, y }) => window.__arcade.pickControl(x, y), right)).toBe('next');
+  await page.mouse.click(right.x, right.y);
+  expect(await page.evaluate(() => window.__arcade.lastAction)).toBe('next');
+  expect(await isClose(page)).toBe(true);
+  await expect(title(page)).toHaveText('Mini Golf');
+  await expect(page.locator('#announce')).toHaveText('Mini Golf, screen view');
+  await settle(page);
+  // The marquee in front is the new game's.
+  expect(await page.evaluate(() => window.__arcade.frontIndex())).toBe(1);
+  const left = await partPoint(page, 'stick', -0.6);
+  expect(await page.evaluate(({ x, y }) => window.__arcade.pickControl(x, y), left)).toBe('prev');
+  await page.mouse.click(left.x, left.y);
+  await page.mouse.click(left.x, left.y);
+  expect(await page.evaluate(() => window.__arcade.lastAction)).toBe('prev');
+  expect(await page.evaluate(() => window.__arcade.state.index)).toBe(4);
+  expect(await isClose(page)).toBe(true);
+  await expect(page.locator('#announce')).toHaveText(/, screen view$/);
+  expect(errors).toEqual([]);
+});
+
+test('rapid joystick moves stay in sync', async ({ page }) => {
+  const errors = await open(page);
+  await stepUpAndSettle(page);
+  const right = await partPoint(page, 'stick', 0.6);
+  const left = await partPoint(page, 'stick', -0.6);
+  for (let k = 0; k < 7; k++) await page.mouse.click(right.x, right.y);
+  expect(await page.evaluate(() => window.__arcade.state.index)).toBe(2);
+  for (let k = 0; k < 4; k++) await page.mouse.click(left.x, left.y);
+  // 7 right, 4 left from 0: index 3, past the wrap both ways.
+  expect(await page.evaluate(() => window.__arcade.state.index)).toBe(3);
+  expect(await isClose(page)).toBe(true);
+  await expect(title(page)).toHaveText('Apple Bobbing');
+  await expect(page.locator('#announce')).toHaveText('Apple Bobbing, screen view');
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+  expect(await page.evaluate(() => window.__arcade.frontIndex())).toBe(3);
+  expect(errors).toEqual([]);
+});
+
+test('swipe over START does not launch', async ({ page }) => {
+  const errors = await open(page);
+  const games = trapGames(page);
+  await stepUpAndSettle(page);
+  const p = await partPoint(page, 'start');
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down();
+  await page.mouse.move(p.x - 120, p.y, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForTimeout(400);
+  expect(games.urls).toEqual([]);
+  expect(await page.evaluate(() => window.__arcade.lastAction)).not.toBe('play');
+  // The swipe turned to the next game and stayed close.
+  expect(await page.evaluate(() => window.__arcade.state.index)).toBe(1);
+  expect(await isClose(page)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('controls only pick in the close shot', async ({ page }) => {
+  const errors = await open(page);
+  await stepUpAndSettle(page);
+  const p = await partPoint(page, 'start');
+  await page.keyboard.press('Escape');
+  await settle(page);
+  expect(await page.evaluate(({ x, y }) => window.__arcade.pickControl(x, y), p)).toBeNull();
+  expect(errors).toEqual([]);
+});
+
+test('the cursor is a pointer over the controls', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'desktop cursor');
+  const errors = await open(page);
+  await stepUpAndSettle(page);
+  const cursor = () => page.evaluate(() => getComputedStyle(document.getElementById('scene')).cursor);
+  // (The coin door is below the frame on a laptop: see the launch tests.)
+  for (const part of ['start', 'back', 'screen']) {
+    const p = await partPoint(page, part);
+    await page.mouse.move(p.x, p.y);
+    await expect.poll(cursor, { message: part }).toBe('pointer');
+    // Off the cabinet: no pointer.
+    await page.mouse.move(4, 4);
+    await expect.poll(cursor).not.toBe('pointer');
+  }
+  const s = await partPoint(page, 'stick', 0.6);
+  await page.mouse.move(s.x, s.y);
+  await expect.poll(cursor).toBe('pointer');
+  expect(errors).toEqual([]);
+});
+
+test('presses are an instant state change under reduced motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const errors = await open(page);
+  await stepUpAndSettle(page);
+  const p = await partPoint(page, 'stick', 0.6);
+  await page.mouse.click(p.x, p.y);
+  // The stick of the cabinet that was in front tilts at once, then rests.
+  const tilt = () => page.evaluate(() => window.__arcade.debug.cabinets[0].userData.controls.stick.rotation.y);
+  expect(Math.abs(await tilt())).toBeGreaterThan(0.1);
+  await expect.poll(tilt, { timeout: 3000 }).toBe(0);
+  // And the ring is already round: the new game is in front.
+  expect(await page.evaluate(() => window.__arcade.frontIndex())).toBe(1);
+  expect(errors).toEqual([]);
+});
+
+test('pressing START animates the cap and lights it', async ({ page }) => {
+  const errors = await open(page);
+  await stepUpAndSettle(page);
+  const cap = () => page.evaluate(() => {
+    const c = window.__arcade.debug.cabinets[0].userData.controls.start;
+    return { z: c.position.z, light: c.material.emissiveIntensity };
+  });
+  const rest = await cap();
+  await page.evaluate(() => window.__arcade.press('play'));
+  await page.waitForTimeout(90);
+  const down = await cap();
+  expect(down.z).toBeLessThan(rest.z);
+  expect(down.light).toBeGreaterThan(rest.light);
+  await expect.poll(async () => (await cap()).z, { timeout: 3000 }).toBe(rest.z);
+  expect(errors).toEqual([]);
 });

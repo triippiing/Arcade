@@ -413,12 +413,15 @@ export function buildCabinet({ color, marquee, cover = null, monogram = '', redu
     framePoints: [controlSet.ball, controlSet.start, controlSet.back],
     screenCenter,
     screenSize: { ...SCREEN },
+    // A coin-slot press (0 to 1, set by the scene) glows the slots brighter
+    // on top of the power level.
+    coinBoost: 0,
     setPower(p) {
       const v = Math.min(1, Math.max(0, Number(p) || 0));
       crt.uniforms.uPower.value = v;
       halo.material.uniforms.uPower.value = v;
       marqMat.emissiveIntensity = base.marquee * (0.25 + 0.75 * v);
-      slotMats.glow.emissiveIntensity = base.slot * (0.3 + 0.7 * v);
+      slotMats.glow.emissiveIntensity = base.slot * (0.3 + 0.7 * v) * (1 + 1.6 * group.userData.coinBoost);
     },
     tick(t) {
       crt.uniforms.uTime.value = t;

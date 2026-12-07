@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { CABINET, buildCabinet } from './cabinet.js';
 import { floorRoughness, loadCover, stepUpTexture, toColor } from './textures.js';
-import { ringAngle, ringRadius } from './carousel-state.js';
+import { attractAt, nextAttractSwitch, ringAngle, ringRadius } from './carousel-state.js';
 
 const GROUND = '#141113';
 const WARM = new THREE.Color('#ffe7cc');
@@ -204,6 +204,8 @@ function stepUpDecal() {
 function disposeTree(root) {
   const textures = new Set();
   root.traverse((o) => {
+    // Attract-mode pages not on screen right now belong to no material.
+    for (const t of Object.values(o.userData?.attract?.pages || {})) if (t?.isTexture) textures.add(t);
     o.geometry?.dispose();
     for (const m of [].concat(o.material || [])) {
       for (const v of Object.values(m)) if (v?.isTexture) textures.add(v);
@@ -499,6 +501,8 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     if (reducedMotion) requestRender();
   }
 
+  // Attract mode: null cycles; 'cover' or 'howto' holds every CRT on that page.
+  let forcedPage = null;
   const tint = new THREE.Color();
   function update(now) {
     // Ring.
@@ -548,6 +552,8 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
       const power = d <= 1 ? lerp(1, 0.6, d) : d <= 2 ? lerp(0.6, 0.35, d - 1) : 0.35;
       cab.userData.setPower(power);
       cab.userData.screen.material.uniforms.uFocus.value = camAnim.blend * Math.max(0, 1 - d);
+      const a = attractAt(i, t, { reducedMotion, forced: forcedPage, pages: cab.userData.attract.howtoPages });
+      cab.userData.attract.set(a.page, a.sub, a.roll);
       cab.userData.tick(t);
     });
   }
@@ -569,10 +575,22 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     if (pending || !viewable()) return;
     pending = requestAnimationFrame(() => { pending = 0; if (viewable()) render(); });
   }
+  // With motion allowed the running loop shows attract mode's page switches.
+  // With reduced motion a timer renders once at each switch instead, and only
+  // while the canvas is viewable (schedule() re-arms it on return).
+  let attractTimer = 0;
+  function armAttract() {
+    clearTimeout(attractTimer);
+    attractTimer = 0;
+    if (!reducedMotion || forcedPage || !viewable()) return;
+    const wait = nextAttractSwitch(performance.now() / 1000, count, cabinets.map((c) => c.userData.attract.howtoPages));
+    attractTimer = setTimeout(() => { attractTimer = 0; requestRender(); armAttract(); }, wait * 1000 + 30);
+  }
   function schedule() {
     const run = viewable() && !reducedMotion;
     renderer.setAnimationLoop(run ? render : null);
     if (reducedMotion) requestRender();
+    armAttract();
   }
   document.addEventListener('visibilitychange', schedule);
   const io = typeof IntersectionObserver === 'function'
@@ -621,6 +639,7 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     dispose() {
       renderer.setAnimationLoop(null);
       cancelAnimationFrame(pending);
+      clearTimeout(attractTimer);
       io?.disconnect();
       document.removeEventListener('visibilitychange', schedule);
       canvas.removeEventListener('webglcontextlost', onContextLost);
@@ -630,6 +649,18 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
       lost.length = 0;
     },
     // Test-only. frames counts renders, so tests can see the loop idle.
-    debug: { scene, camera, ring, cabinets, renderer, lamp, get frames() { return frames; } },
+    // attract(i) is cabinet i's page as last drawn; setAttract('cover' |
+    // 'howto') holds every CRT on a page (null resumes the cycle), for
+    // deterministic stills and tests.
+    debug: {
+      scene, camera, ring, cabinets, renderer, lamp, get frames() { return frames; },
+      attract: (i) => cabinets[i]?.userData.attract.page ?? null,
+      setAttract(page) {
+        forcedPage = page === 'cover' || page === 'howto' ? page : null;
+        update(performance.now());
+        armAttract();
+        if (reducedMotion) requestRender();
+      },
+    },
   };
 }

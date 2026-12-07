@@ -440,6 +440,123 @@ export function drawHowToCard(game = {}) {
   return { canvas: el, capHeightPx, fontSize: size, badge, controlsLines, blurbLines };
 }
 
+// Attract mode's HOW TO PLAY pages for a game's CRT, 4:3 like the screen and
+// read through the CRT shader (scan lines, curvature, glow). Dark tube in the
+// cabinet colour; HOW TO PLAY in Bungee in a light tint of it; the title and
+// the New badge; the body in Rubik; PRESS START at the foot. The blurb and
+// the controls line share one page when both fit at BODY_MIN or more (the
+// largest size that fits); otherwise the blurb gets page 1 and the controls
+// page 2, so nothing is cut. A part too long for a page on its own at
+// BODY_MIN is cut at a word with an ellipsis (truncated). Text keeps inside a
+// safe area clear of the tube's curved, darker edge. BODY_MIN keeps the body
+// at 6 CSS px cap height or more in the smallest phone's close shot.
+// Returns one or two textures; userData.capHeightPx is the body's cap height
+// in texels.
+const SCREEN_PAGE = { w: 768, h: 576, body: [38, 34] };
+export function drawHowToScreens(game = {}) {
+  const { w: W, h: H } = SCREEN_PAGE;
+  const [BODY_MAX, BODY_MIN] = SCREEN_PAGE.body;
+  const color = typeof game.cabinet === 'string' ? game.cabinet : '#7a6a70';
+  const accent = shade(color, 0.55);
+  const X0 = W * 0.09, X1 = W * 0.91, maxW = X1 - X0, TOP = H * 0.09, FOOT = H * 0.91;
+  const title = String(game.title || '').trim().toUpperCase();
+  const badge = !!game.isNew;
+  const blurb = String(game.blurb || '').trim(), controls = String(game.controls || '').trim();
+  const HEAD = 46, TITLE = 26, START = 26;
+
+  // Everything but the body; returns the body's top and bottom.
+  function frame(ctx, page, pages) {
+    const bg = ctx.createRadialGradient(W / 2, H / 2, 30, W / 2, H / 2, W * 0.7);
+    bg.addColorStop(0, shade(color, -0.82));
+    bg.addColorStop(1, shade(color, -0.93));
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'center';
+    ctx.font = `${HEAD}px ${DISPLAY}`;
+    ctx.fillStyle = accent;
+    let y = TOP + HEAD * 0.8;
+    ctx.fillText(pages > 1 ? `HOW TO PLAY ${page}/${pages}` : 'HOW TO PLAY', W / 2, y, maxW);
+    ctx.font = `${TITLE}px ${DISPLAY}`;
+    const badgeW = badge ? ctx.measureText('NEW').width + 22 : 0;
+    const gap = badge && title ? 14 : 0;
+    const titleW = Math.min(ctx.measureText(title).width, maxW - badgeW - gap);
+    y += TITLE * 1.6;
+    const x = W / 2 - (titleW + badgeW + gap) / 2;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#f4ecdd';
+    if (title) ctx.fillText(title, x, y, titleW);
+    if (badge) {
+      const bx = x + titleW + gap, bh = TITLE * 1.3;
+      ctx.fillStyle = accent;
+      ctx.fillRect(bx, y - bh * 0.82, badgeW, bh);
+      ctx.fillStyle = shade(color, -0.88);
+      ctx.fillText('NEW', bx + 11, y - 1);
+    }
+    y += TITLE * 0.7;
+    ctx.fillStyle = shade(color, 0.15);
+    ctx.fillRect(X0, y, maxW, 3);
+    ctx.textAlign = 'center';
+    ctx.font = `${START}px ${DISPLAY}`;
+    ctx.fillStyle = accent;
+    ctx.fillText('PRESS START', W / 2, FOOT);
+    return [y + 10, FOOT - START * 1.6];
+  }
+
+  const [, ctx0] = canvas(8, 8);
+  // Body blocks wrapped at size s: [{ lines, weight, fill }], and their height.
+  const lay = (s, parts) => {
+    const blocks = parts.filter((p) => p.text).map((p) => {
+      ctx0.font = `${p.weight} ${s}px ${BODY}`;
+      return { ...p, lines: wrap(ctx0, p.text, maxW) };
+    });
+    const n = blocks.reduce((k, b) => k + b.lines.length, 0);
+    return { blocks, height: n * s * 1.22 + Math.max(0, blocks.length - 1) * s * 0.6 + s * 0.4 };
+  };
+  const [top0, bottom0] = frame(ctx0, 1, 1);
+  const room = bottom0 - top0;
+  const fitSize = (parts) => {
+    for (let s = BODY_MAX; s >= BODY_MIN; s--) { const l = lay(s, parts); if (l.height <= room) return [s, l]; }
+    return null;
+  };
+  const B = { text: blurb, weight: 400, fill: '#e9e1d3' }, C = { text: controls, weight: 500, fill: accent };
+  let truncated = false;
+  const fitOrCut = (part) => {
+    const f = fitSize([part]);
+    if (f) return f;
+    truncated = true;
+    const words = part.text.split(/\s+/);
+    for (let n = words.length - 1; n > 0; n--) {
+      const g = fitSize([{ ...part, text: `${words.slice(0, n).join(' ')}\u2026` }]);
+      if (g) return g;
+    }
+    return [BODY_MIN, lay(BODY_MIN, [])];
+  };
+  const one = fitSize([B, C]);
+  const bodies = one ? [one] : [fitOrCut(B), fitOrCut(C)];
+  // One body size across pages, so a split reads as one card.
+  const size = Math.min(...bodies.map(([s]) => s));
+  return bodies.map(([, l], k) => {
+    const [el, ctx] = canvas(W, H);
+    const [top] = frame(ctx, k + 1, bodies.length);
+    const { blocks } = lay(size, l.blocks.map(({ lines, ...p }) => ({ ...p, text: lines.join(' ') })));
+    let y = top + size * 1.2;
+    ctx.textAlign = 'left';
+    blocks.forEach((b, j) => {
+      if (j) y += size * 0.6;
+      ctx.font = `${b.weight} ${size}px ${BODY}`;
+      ctx.fillStyle = b.fill;
+      for (const line of b.lines) { ctx.fillText(line, X0, y); y += size * 1.22; }
+    });
+    ctx.font = `400 ${size}px ${BODY}`;
+    const capHeightPx = ctx.measureText('H').actualBoundingBoxAscent || size * 0.7;
+    return finish(el, 'howto', {
+      capHeightPx, fontSize: size, truncated, badge, page: k + 1, pages: bodies.length,
+      lines: blocks.flatMap((b) => b.lines),
+    });
+  });
+}
+
 // The coin-door sticker, the same on every cabinet: FREE PLAY, a rule, then
 // SCORES STAY ON THIS DEVICE.
 export function stickerTexture() {

@@ -196,25 +196,17 @@ window.pictureContrast = (i) => {
   };
 };
 
-// The how-to-play card on cabinet i: its smallest printed text's cap height
-// in CSS pixels as drawn now, and whether the card's middle is in the canvas.
-window.cardText = (i) => {
-  const card = window.scene.debug.cabinets[i].userData.card;
-  const { camera } = window.scene.debug;
-  camera.updateMatrixWorld();
-  card.updateWorldMatrix(true, false);
-  const { width, height } = card.geometry.parameters;
-  const tex = card.material.map;
-  const px = (x, y) => {
-    const v = new THREE.Vector3(x, y, 0).applyMatrix4(card.matrixWorld).project(camera);
-    return { x: (v.x + 1) / 2 * canvas.clientWidth, y: (1 - v.y) / 2 * canvas.clientHeight, z: v.z };
-  };
-  const top = px(0, height / 2), bottom = px(0, -height / 2), mid = px(0, 0);
-  const cssPerTexel = Math.hypot(top.x - bottom.x, top.y - bottom.y) / tex.image.height;
+// Cabinet i's CRT as drawn now: which picture it shows and, for the HOW TO
+// PLAY page, its body text's cap height in CSS pixels (the page's cap height
+// in texels times the glass's projected height per texel).
+window.howToText = (i) => {
+  const cab = window.scene.debug.cabinets[i];
+  const tex = cab.userData.screen.material.uniforms.uMap.value;
+  const r = window.screenRect(i);
   return {
-    cap: tex.userData.capHeightPx * cssPerTexel,
-    inView: mid.z < 1 && mid.x >= 0 && mid.x <= canvas.clientWidth && mid.y >= 0 && mid.y <= canvas.clientHeight,
-    w: canvas.clientWidth, h: canvas.clientHeight,
+    kind: tex.userData?.kind ?? null,
+    cap: (tex.userData?.capHeightPx ?? 0) * (r.maxY - r.minY) / tex.image.height,
+    truncated: !!tex.userData?.truncated,
   };
 };
 

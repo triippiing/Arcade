@@ -236,7 +236,11 @@ for (const [size, base] of Object.entries(BASELINE)) {
     const [w, h] = size.split('x').map(Number);
     await page.setViewportSize({ width: w, height: h });
     await open(page, '?reduced=1');
-    await page.evaluate(() => { window.scene.resize(); window.scene.show({ step: 0, index: 0, shot: 'close' }); });
+    await page.evaluate(() => {
+      window.scene.resize();
+      window.scene.debug.setAttract('cover');
+      window.scene.show({ step: 0, index: 0, shot: 'close' });
+    });
     await page.evaluate(() => window.frame());
     const c = await page.evaluate(() => window.pictureContrast(0));
     expect(c.crt).toBeGreaterThanOrEqual(base.crt * 0.9);
@@ -244,25 +248,60 @@ for (const [size, base] of Object.entries(BASELINE)) {
   });
 }
 
-// The how-to-play card on the control panel is legible in the close shot: its
-// smallest text is at least 9 CSS px tall (cap height) on the smallest phone
-// and on a laptop. No strip (Task 3 removes it).
-//
-// KNOWN UNMET (Task 1 report): not reachable with the approved close shot.
-// Without the strip a laptop's close shot ends about 1.5 cm in front of the
-// buttons, so only the strip of panel behind them (about 4.5 cm by 38 cm) is
-// in frame on every screen; the blurb and controls line fit there at about
-// 3 CSS px cap height at 1280x800 and 1.4 px at 360x740. test.fail keeps the
-// requirement on record and turns red once a fix makes it pass.
-for (const [w, h] of [[360, 740], [1280, 800]]) {
-  test(`card text cap height at ${w}x${h}`, async ({ page }) => {
-    test.fail(true, 'card legibility not reachable with the approved close shot: see the Task 1 report');
+// Attract mode carries the how-to-play (spec Amendment 2a): the front CRT's
+// HOW TO PLAY page is legible in the close shot. Its body text (blurb and
+// controls line) is at least 8 CSS px tall (cap height) on a laptop and 6 on
+// the smallest phone. No strip (Task 3 removes it).
+for (const [w, h, min] of [[1280, 800, 8], [360, 740, 6]]) {
+  test(`how-to-play page text cap height at ${w}x${h}`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h });
     await open(page, '?reduced=1');
-    await page.evaluate(() => { window.scene.resize(); window.scene.show({ step: 0, index: 0, shot: 'close' }); });
+    await page.evaluate(() => {
+      window.scene.resize();
+      window.scene.debug.setAttract('howto');
+      window.scene.show({ step: 0, index: 0, shot: 'close' });
+    });
     await page.evaluate(() => window.frame());
-    const card = await page.evaluate(() => window.cardText(0));
-    expect(card.inView).toBe(true);
-    expect(card.cap).toBeGreaterThanOrEqual(9);
+    const t = await page.evaluate(() => window.howToText(0));
+    expect(t.kind).toBe('howto');
+    expect(t.cap).toBeGreaterThanOrEqual(min);
+    expect(t.truncated).toBe(false);
   });
 }
+
+test('attract mode cycles, out of step round the ring, and can be forced', async ({ page }) => {
+  await open(page);
+  const pages = () => page.evaluate(() => window.scene.debug.cabinets.map((_, i) => window.scene.debug.attract(i)));
+  // Neighbours run 2.3 s apart (carousel-state unit tests check the timing):
+  // within 3 s some CRT has switched page.
+  const first = (await pages()).join();
+  await page.waitForTimeout(3000);
+  expect((await pages()).join()).not.toBe(first);
+  await page.evaluate(() => window.scene.debug.setAttract('howto'));
+  await page.evaluate(() => window.frame());
+  expect(new Set(await pages())).toEqual(new Set(['howto']));
+  const kind = await page.evaluate(() => window.scene.debug.cabinets[2].userData.screen.material.uniforms.uMap.value.userData.kind);
+  expect(kind).toBe('howto');
+  await page.evaluate(() => window.scene.debug.setAttract('cover'));
+  await page.evaluate(() => window.frame());
+  expect(new Set(await pages())).toEqual(new Set(['cover']));
+  await page.evaluate(() => window.scene.debug.setAttract(null));
+  await page.evaluate(() => window.frame());
+  const resumed = (await pages()).join();
+  await page.waitForTimeout(3000);
+  expect((await pages()).join()).not.toBe(resumed);
+});
+
+// Reduced motion: the render loop stays idle, and a timer renders just the
+// frames where a page switches.
+test('attract mode under reduced motion renders only at switches', async ({ page }) => {
+  await open(page, '?reduced=1');
+  const f0 = await page.evaluate(() => window.scene.debug.frames);
+  const p0 = await page.evaluate(() => window.scene.debug.cabinets.map((_, i) => window.scene.debug.attract(i)).join());
+  await page.waitForTimeout(3000);   // at least one switch (they come every 2.3 s or less)
+  const f1 = await page.evaluate(() => window.scene.debug.frames);
+  const p1 = await page.evaluate(() => window.scene.debug.cabinets.map((_, i) => window.scene.debug.attract(i)).join());
+  expect(p1).not.toBe(p0);
+  expect(f1 - f0).toBeGreaterThanOrEqual(1);
+  expect(f1 - f0).toBeLessThanOrEqual(4);
+});

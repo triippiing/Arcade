@@ -480,6 +480,9 @@ test('reduced motion renders on demand only', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const errors = await open(page);
   await expect(page.locator('html')).toHaveClass(/\bhas-3d\b/);
+  // Attract mode renders once at each CRT page switch (a timer, every few
+  // seconds; scene.spec covers it). Hold it so only on-demand renders count.
+  await page.evaluate(() => window.__arcade.debug.setAttract('cover'));
   await page.waitForTimeout(500);
   const f0 = await frames(page);
   expect(f0).toBeGreaterThan(0);

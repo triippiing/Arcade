@@ -2,10 +2,10 @@
 // profile. Origin at floor centre, facing +Z. Profiles are [z, y] in metres.
 import * as THREE from 'three';
 import {
-  HOW_TO_CARD, NORMAL_GAIN, drawHowToCard, drawMarquee, drawMonogram, drawPanelArt, laminateRoughness,
+  HOW_TO_CARD, NORMAL_GAIN, drawHowToCard, drawHowToScreens, drawMarquee, drawMonogram, drawPanelArt, laminateRoughness,
   orangePeelNormal, satinRoughness, shade, stickerTexture, toColor,
 } from './textures.js';
-import { createCrtMaterial, createHaloMaterial } from './crt.js';
+import { createCrtMaterial, createHaloMaterial, setScreenMap } from './crt.js';
 
 export const CABINET = { height: 1.8, width: 0.66, depth: 0.8 };
 
@@ -379,11 +379,35 @@ export function buildCabinet({ color, marquee, cover = null, monogram = '', redu
   coin.userData.action = 'play';
   coin.userData.glow = slotMats.glow;
 
+  // Attract mode: the CRT (and its halo) shows the picture or one of the
+  // HOW TO PLAY pages (one, or two when the text needs them).
+  const howtoPages = drawHowToScreens({ cabinet: color, ...(howTo || {}) });
+  const attract = {
+    page: 'cover',
+    sub: 0,
+    howtoPages: howtoPages.length,
+    pages: { cover: map, ...Object.fromEntries(howtoPages.map((t, k) => [`howto${k}`, t])) },
+    // Show `page` ('cover' | 'howto'), how-to page `sub`, with the switch's roll at `roll` (0 at rest).
+    set(page, sub = 0, roll = 0) {
+      const next = page === 'howto' ? 'howto' : 'cover';
+      const k = next === 'howto' ? Math.min(howtoPages.length - 1, Math.max(0, sub)) : 0;
+      if (next !== attract.page || k !== attract.sub) {
+        const tex = next === 'howto' ? howtoPages[k] : map;
+        setScreenMap(crt, tex);
+        setScreenMap(halo.material, tex);
+        attract.page = next;
+        attract.sub = k;
+      }
+      crt.uniforms.uRoll.value = roll;
+    },
+  };
+
   const base = { marquee: marqMat.emissiveIntensity, slot: slotMats.glow.emissiveIntensity };
   group.userData = {
     screen,
     marquee: marq,
     card,
+    attract,
     controls: { start: controlSet.start, back: controlSet.back, stick: controlSet.stick, coin, screen },
     // The joystick's ball and the button caps: what the close shot keeps in frame.
     framePoints: [controlSet.ball, controlSet.start, controlSet.back],

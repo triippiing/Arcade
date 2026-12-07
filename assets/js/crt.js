@@ -1,7 +1,8 @@
 // CRT screen material: the cover (or monogram) shown as a 90s tube. Barrel
 // curvature, scan lines, an RGB phosphor mask, vignette, edge bloom, a faint
 // fixed highlight of the overhead lamp on the glass, and (motion allowed) a
-// subtle flicker. Also the halo that carries the glow onto the bezel.
+// subtle flicker, and the roll that switches attract-mode pages. Also the
+// halo that carries the glow onto the bezel.
 import * as THREE from 'three';
 
 export const SCREEN_ASPECT = 4 / 3;
@@ -34,6 +35,7 @@ const fragmentShader = /* glsl */`
   uniform float uPower;
   uniform float uFocus;
   uniform float uFlicker;
+  uniform float uRoll;     // attract-mode page switch, 0 to 1 across it; 0 at rest
   varying vec2 vUv;
 
   const float LINES = 150.0;   // visible scan lines top to bottom
@@ -59,14 +61,19 @@ const fragmentShader = /* glsl */`
     float sd = length(max(qc, 0.0)) + min(max(qc.x, qc.y), 0.0) - 0.1;
     float inside = 1.0 - smoothstep(-0.012, 0.0, sd);
 
+    // Page switch: the picture rolls up a frame and back with a horizontal
+    // tear, dimming at the height of it, as a tube losing sync does.
+    float rs = sin(3.14159265 * uRoll);
+    vec2 puv = vec2(uv.x + rs * 0.012 * sin(uv.y * 90.0 + uRoll * 40.0), fract(uv.y + rs * 0.45));
+
     // Convergence: red and blue a hair apart, more at the edges.
     vec2 ca = (uv - 0.5) * 0.0035;
     vec3 col;
-    col.r = tap(uv + ca, 0.0).r;
-    col.g = tap(uv, 0.0).g;
-    col.b = tap(uv - ca, 0.0).b;
-    vec3 bloom = tap(uv, 3.5);
-    col = col * 1.08 + bloom * 0.28;
+    col.r = tap(puv + ca, 0.0).r;
+    col.g = tap(puv, 0.0).g;
+    col.b = tap(puv - ca, 0.0).b;
+    vec3 bloom = tap(puv, 3.5);
+    col = (col * 1.08 + bloom * 0.28) * (1.0 - 0.55 * rs);
 
     // Scan lines and phosphor mask fade out where they would alias (far shots).
     float lineW = fwidth(uv.y * LINES);
@@ -120,6 +127,7 @@ export function createCrtMaterial(map, { reducedMotion = false } = {}) {
       uPower: { value: 1 },
       uFocus: { value: 0 },
       uFlicker: { value: reducedMotion ? 0 : 1 },
+      uRoll: { value: 0 },
     },
     vertexShader,
     fragmentShader,
@@ -174,4 +182,10 @@ export function createHaloMaterial(map, screen, size) {
     polygonOffsetFactor: -4,
     toneMapped: false,
   });
+}
+
+// Point a CRT or halo material at another picture (attract mode's pages).
+export function setScreenMap(material, map) {
+  material.uniforms.uMap.value = map;
+  material.uniforms.uCrop.value.copy(coverCrop(map));
 }

@@ -13,14 +13,19 @@ const LAMP_FORWARD = 0.7;     // lamp sits this far in front of the front cabine
 const FOV = 36;
 const TURN = { omega: 8.6, zeta: 0.72 };   // ring spring: ~0.7 s, ~4% overshoot
 const CAMERA_MS = 800;
-const CLOSE_FILL = 0.8;
-const MARQUEE_REVEAL = 0.015; // metres of marquee shown above the screen in the close shot
-const CLOSE_PITCH = 0.3;      // radians: landscape close shot looks slightly up at the screen
+const CLOSE_TILT = 0.06;      // radians: the close shot looks this far down, near level, at player eye height
+const CLOSE_MARGIN = 0.025;   // metres kept clear round the cabinet's top and sides in the close shot
 const FRONT_MIN = 0.36;       // portrait ring shot: front cabinet's share of the height
 const FRONT_MIN_WIDE = 0.48;  // landscape ring shot: the same, wider frame
 const RING_TARGET_Y = 1.74;    // landscape ring shot aims here on the front column
 const RING_TILT = 0.12;       // landscape ring shot elevation (radians)
 const LAMP_RIM_Y_MAX = 0.9;   // landscape ring shot: the shade rim sits at most this high (NDC)
+const LAMP_TOP_Y_MAX = 0.94;  // landscape ring shot: and the whole shade, its cap included, is in frame
+
+// Close-shot frame: points on the side panels' front edge, [z, y] in the
+// cabinet's profile: the screen's foot and top, the hood's foot, its top
+// front corner (over the marquee's top edge) and the top's front corner.
+const CLOSE_FRAME = [[0.2, 1.02], [0.07, 1.44], [0.17, 1.5], [0.2, 1.74], [0.18, 1.8]];
 
 const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -264,9 +269,9 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
   // the lamp fit the frame at this aspect, then capped so the lit front
   // cabinet stays the subject: at least FRONT_MIN (portrait) or FRONT_MIN_WIDE
   // (landscape) of the height. Outer cabinets crop at the edges. Landscape
-  // never comes closer than the distance that keeps the lamp shade's rim and
+  // never comes closer than the distance that keeps the whole lamp shade and
   // the front cabinet's foot in frame, so the one fixture overhead stays in
-  // the shot (the shade's top may crop).
+  // the shot. All of it is framed above the page's strip (see reserve).
   const LAMP_RIM = 0.28;   // shade radius at its mouth (lampFixture profile)
   const rimPoints = Array.from({ length: 16 }, (_, k) => {
     const a = (k / 16) * 2 * Math.PI;
@@ -302,15 +307,18 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     d = Math.min(d, search(small, 1, 60));
     if (!portrait) {
       const footFront = new THREE.Vector3(0, 0, radius + CABINET.depth / 2);
+      const shadeTop = new THREE.Vector3(0, LAMP_Y + 0.38, lampPos.z);
       d = Math.max(d, search(fits([...rimPoints, foot, footFront], 0.96, LAMP_RIM_Y_MAX), 1, 60));
+      d = Math.max(d, search(fits([shadeTop], 0.96, LAMP_TOP_Y_MAX), 1, 60));
     }
     return { pos: target.clone().addScaledVector(dir, d), target };
   }
 
-  // Close shot: facing the front cabinet's screen, framing the band from the
-  // screen's bottom edge to a strip of the marquee above it, as tight as that
-  // band and the side margins allow. Landscape is bound by that band;
-  // portrait by the screen's width at CLOSE_FILL.
+  // Close shot: standing at the front cabinet, eyes level with the screen
+  // (the camera looks down by CLOSE_TILT only), pulled back just far enough
+  // that the whole lit marquee at the top, the joystick and buttons at the
+  // bottom and both side edges frame the screen, with a small margin. All of
+  // it sits in the part of the canvas above the page's strip (see reserve).
   function closePose(aspect) {
     const ref = cabinets[0], u = ref.userData;
     ref.updateWorldMatrix(true, true);
@@ -318,31 +326,50 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     const atFront = (obj, x, y, z = 0) =>
       ref.worldToLocal(obj.localToWorld(new THREE.Vector3(x, y, z))).add(new THREE.Vector3(0, 0, radius));
     const { w, h } = u.screenSize;
-    const centre = atFront(u.screen, 0, 0);
-    const normal = atFront(u.screen, 0, 0, 1).sub(centre).normalize();
-    const up = atFront(u.screen, 0, 1).sub(centre).normalize();
-    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => atFront(u.screen, sx * w / 2, sy * h / 2));
-    const mh = u.marquee.geometry.parameters.height;
-    const reveal = atFront(u.marquee, 0, -mh / 2 + MARQUEE_REVEAL);
-    const top = reveal.clone().sub(centre).dot(up);
-    const target = centre.clone().addScaledVector(up, (top - h / 2) / 2);
+    const frame = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => atFront(u.screen, sx * w / 2, sy * h / 2));
+    const m = CLOSE_MARGIN, x = CABINET.width / 2 + 0.0125 + m;
+    const mq = u.marquee.geometry.parameters;
+    for (const sx of [-1, 1]) {
+      for (const [z, y] of CLOSE_FRAME) frame.push(new THREE.Vector3(sx * x, y, z + radius));
+      frame.push(atFront(u.marquee, sx * mq.width / 2, mq.height / 2));
+    }
+    const [hz, hy] = CLOSE_FRAME.at(-1);
+    frame.push(new THREE.Vector3(0, hy + m, hz + radius));
+    // The joystick's ball and the button caps, with a little room round each.
+    for (const c of u.controls) {
+      const p = atFront(c, 0, 0, 0);
+      frame.push(p, p.clone().add(new THREE.Vector3(0, -0.02, 0)), p.clone().add(new THREE.Vector3(0, 0.03, 0)));
+    }
     probe.aspect = aspect;
     probe.updateProjectionMatrix();
-    const xMax = aspect < 1 ? CLOSE_FILL : 0.92;
-    // Landscape is bound by the band, and square on the screen would fill
-    // only ~57% of the height. A slightly low eye (CLOSE_PITCH) shortens the
-    // screen-to-marquee gap in projection, so the screen fills over 60% with
-    // only mild keystone. Portrait has spare height and stays square on.
-    const right = new THREE.Vector3().crossVectors(up, normal).normalize();
-    const dir = normal.clone().applyAxisAngle(right, aspect < 1 ? 0 : -CLOSE_PITCH);
-    const d = search((dd) => {
-      const cam = place(target, dir, dd);
-      const inside = corners.every((p) => {
-        const v = p.clone().project(cam);
-        return Math.abs(v.x) <= xMax && Math.abs(v.y) <= 0.96;
-      });
-      return inside && reveal.clone().project(cam).y <= 0.985;
-    }, 0.2, 10);
+    const dir = new THREE.Vector3(0, Math.sin(CLOSE_TILT), Math.cos(CLOSE_TILT));
+    const tanV = Math.tan(THREE.MathUtils.degToRad(FOV / 2)), tanH = tanV * aspect;
+    const camRight = new THREE.Vector3(), camUp = new THREE.Vector3();
+    const start = frame.reduce((a, p) => a.add(p), new THREE.Vector3()).divideScalar(frame.length);
+    const FIT = 0.97;
+    // For a distance, centre the frame in view (moving the aim, not the
+    // direction) and report whether it fits inside +-FIT.
+    const fitAt = (d) => {
+      const target = start.clone();
+      let fits = false;
+      for (let k = 0; k < 6; k++) {
+        const cam = place(target, dir, d);
+        let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, behind = false;
+        for (const p of frame) {
+          const v = p.clone().project(cam);
+          if (v.z >= 1 || v.z <= -1) behind = true;
+          x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y);
+        }
+        fits = !behind && x0 >= -FIT && x1 <= FIT && y0 >= -FIT && y1 <= FIT;
+        camRight.setFromMatrixColumn(cam.matrixWorld, 0);
+        camUp.setFromMatrixColumn(cam.matrixWorld, 1);
+        target.addScaledVector(camRight, ((x0 + x1) / 2) * tanH * d)
+          .addScaledVector(camUp, ((y0 + y1) / 2) * tanV * d);
+      }
+      return { fits, target };
+    };
+    const d = search((dd) => fitAt(dd).fits, 0.3, 12);
+    const { target } = fitAt(d);
     return { pos: target.clone().addScaledVector(dir, d), target };
   }
 
@@ -363,12 +390,21 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     return poses.get(key);
   };
 
+  // The page lays a strip over the canvas's foot (a share of its height).
+  // Shots are framed for the part above it; the view offset extends the
+  // projection down over the strip, so the floor runs on underneath.
+  let reserve = 0;
   function resize() {
     const width = canvas.clientWidth || 1, height = canvas.clientHeight || 1;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height, false);
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
+    if (reserve > 0) {
+      camera.setViewOffset(width, height * (1 - reserve), 0, 0, width, height);
+    } else {
+      camera.clearViewOffset();
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+    }
     if (performance.now() - camAnim.t0 >= CAMERA_MS) {
       const p = poseFor(camAnim.shot);
       view.pos.copy(p.pos);
@@ -501,6 +537,8 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
   return {
     show,
     resize,
+    // Share of the canvas height (0 to 0.6) covered by the page's strip; call resize() after.
+    setReserve(r) { reserve = Math.min(0.6, Math.max(0, Number(r) || 0)); },
     pickAt(clientX, clientY) {
       if (!aim(clientX, clientY)) return null;
       const hit = raycaster.intersectObjects(cabinets, true)[0];

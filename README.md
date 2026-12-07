@@ -56,6 +56,13 @@ vendored and minified in `assets/vendor/three/` (see
 licence and how the files were made). There is no bundler and no CDN: the page
 loads it through an import map.
 
+The scene fills the first screen edge to edge. Over its foot, on a dark
+fade, sit the dots, the front game's title and New badge, its Play link and
+Step up; the blurb, controls and tags are in the panel below, a scroll away.
+The page has no visible header: the tab title and a visually hidden `h1` say
+Arcade. Step up takes you to eye level with the cabinet, framing the whole
+marquee, the screen and the joystick and buttons.
+
 With reduced motion turned on in the system settings the 3D scene stays, but
 turns and the step up to a screen cut straight to their end instead of
 animating, and the screen does not flicker. Without WebGL 2 or import maps, or

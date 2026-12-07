@@ -70,7 +70,7 @@ async function boot() {
   const on = (target, type, fn, opts = {}) => target.addEventListener(type, fn, { ...opts, signal: controller.signal });
   let state = initialState(games.length);
   let alive = true;
-  const observer = new ResizeObserver(() => { if (alive) scene.resize(); });
+  const observer = new ResizeObserver(() => { if (alive) relayout(); });
 
   function shutdown(reason) {
     if (!alive) return;
@@ -88,7 +88,7 @@ async function boot() {
     prev: $('prev'), next: $('next'), stepup: $('stepup'), back: $('back'), dots: $('dots'),
     title: $('info-title'), badge: $('info-badge'), blurb: $('info-blurb'),
     controls: $('info-controls'), tags: $('info-tags'), play: $('info-play'),
-    info: $('info'), announce: $('announce'),
+    strip: $('strip'), announce: $('announce'),
   };
 
   const dots = games.map((g, i) => {
@@ -125,9 +125,29 @@ async function boot() {
     els.tags.hidden = !g.tags.length;
     els.play.href = g.href;
     els.play.textContent = `Play ${g.marquee}`;
-    els.info.style.setProperty('--cab', g.cabinet);
     els.play.style.background = g.cabinet;
     els.play.style.color = playTextColor(g.cabinet);
+  }
+
+  // The strip over the stage's foot holds the tallest title's height, so it
+  // does not jump as the ring turns, and the scene frames the ring and the
+  // CRT in the part of the canvas above it.
+  function relayout() {
+    const { strip, title, badge, play } = els;
+    const kept = [title.textContent, badge.hidden, play.textContent];
+    strip.style.minHeight = '';
+    let tallest = 0;
+    for (const g of games) {
+      title.textContent = g.title;
+      badge.hidden = false;
+      play.textContent = `Play ${g.marquee}`;
+      tallest = Math.max(tallest, strip.offsetHeight);
+    }
+    [title.textContent, badge.hidden, play.textContent] = kept;
+    strip.style.minHeight = `${tallest}px`;
+    stage.style.setProperty('--strip-h', `${tallest}px`);
+    scene.setReserve(tallest / (stage.clientHeight || 1));
+    scene.resize();
   }
 
   // --- State changes ---------------------------------------------------------
@@ -216,8 +236,10 @@ async function boot() {
   root.classList.add('has-3d');
   root.classList.remove('loading-3d');
   loading.hidden = true;
-  scene.resize();
+  relayout();
   apply(state);
+  // Rubik may land after boot and change the strip's height.
+  document.fonts?.ready.then(() => { if (alive) relayout(); });
   Object.assign(window.__arcade, {
     ready: true,
     frontIndex() {

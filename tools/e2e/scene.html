@@ -17,7 +17,8 @@
 <canvas id="scene"></canvas>
 <script type="module">
 // Test page for Task 5: the whole scene with five fixture games and their
-// real covers. ?reduced=1 boots it with reduced motion.
+// real covers. ?reduced=1 boots it with reduced motion; ?reserve=0.2 frames
+// the shots above a strip covering the canvas's bottom 20%, as the page does.
 import * as THREE from 'three';
 import { createArcadeScene } from '../../assets/js/scene.js';
 
@@ -97,6 +98,37 @@ window.lampRim = () => {
   };
 };
 
+// What the close shot must frame, in canvas pixels: the marquee panel's top
+// corners, the cabinet's outer side edges (T-moulding included) from the
+// screen's foot to the top, and the joystick ball and button caps.
+window.closeFrame = (i) => {
+  const cab = window.scene.debug.cabinets[i];
+  const { camera } = window.scene.debug;
+  camera.updateMatrixWorld();
+  cab.updateWorldMatrix(true, true);
+  const px = (v) => {
+    v.project(camera);
+    return { x: (v.x + 1) / 2 * canvas.clientWidth, y: (1 - v.y) / 2 * canvas.clientHeight, z: v.z };
+  };
+  const { marquee, controls } = cab.userData;
+  const mq = marquee.geometry.parameters;
+  const x = 0.33 + 0.0125;
+  return {
+    marqueeTop: [-1, 1].map((sx) => px(marquee.localToWorld(new THREE.Vector3(sx * mq.width / 2, mq.height / 2, 0)))),
+    sides: [-1, 1].flatMap((sx) => [[0.2, 1.02], [0.07, 1.44], [0.2, 1.74], [0.18, 1.8]]
+      .map(([z, y]) => px(cab.localToWorld(new THREE.Vector3(sx * x, y, z))))),
+    controls: controls.map((c) => px(c.localToWorld(new THREE.Vector3()))),
+    w: canvas.clientWidth, h: canvas.clientHeight,
+  };
+};
+
+// The camera's pitch: the view direction's angle to the horizontal (radians, negative looks down).
+window.cameraPitch = () => {
+  const { camera } = window.scene.debug;
+  camera.updateMatrixWorld();
+  return Math.asin(camera.getWorldDirection(new THREE.Vector3()).y);
+};
+
 window.clientOf = (i) => {
   const p = window.project(i), r = canvas.getBoundingClientRect();
   return { x: r.left + p.x, y: r.top + p.y };
@@ -125,6 +157,8 @@ window.scene = await createArcadeScene(canvas, games, {
   reducedMotion,
   onProgress: (loaded, total) => window.progress.push([loaded, total]),
 });
+const reserve = Number(new URLSearchParams(location.search).get('reserve') || 0);
+if (reserve) { window.scene.setReserve(reserve); window.scene.resize(); }
 window.ready = true;
 </script>
 </body>

@@ -36,30 +36,60 @@ test('turn brings the next cabinet to the front', async ({ page }) => {
   expect(offCentre(await page.evaluate(() => window.project(0)))).toBeGreaterThan(0.1);
 });
 
-test('close shot fills the view with the screen', async ({ page }) => {
+// The step-up shot stands at the cabinet with eyes level with the screen and
+// frames the whole cabinet head: the marquee's top edge, both side edges and
+// the joystick and buttons, with the CRT still the largest thing in view.
+const inside = (p, w, h) => p.z < 1 && p.x >= 0 && p.x <= w && p.y >= 0 && p.y <= h;
+
+async function closeShot(page, query = '?reduced=1') {
+  await open(page, query);
+  await page.evaluate(() => { window.scene.resize(); window.scene.show({ step: 0, index: 0, shot: 'close' }); });
+  await page.evaluate(() => window.frame());
+  return page.evaluate(() => ({ r: window.screenRect(0), f: window.closeFrame(0), pitch: window.cameraPitch() }));
+}
+
+function expectFramed({ r, f, pitch }, bottom = r.h) {
+  expect(Math.abs(pitch)).toBeLessThanOrEqual(0.12);
+  expect(r.minX).toBeGreaterThanOrEqual(0);
+  expect(r.minY).toBeGreaterThanOrEqual(0);
+  expect(r.maxX).toBeLessThanOrEqual(r.w);
+  expect(r.maxY).toBeLessThanOrEqual(bottom);
+  for (const [name, pts] of [['marquee top', f.marqueeTop], ['side edge', f.sides], ['control', f.controls]]) {
+    for (const p of pts) expect(inside(p, f.w, bottom), `${name} at ${p.x.toFixed(0)},${p.y.toFixed(0)}`).toBe(true);
+  }
+  for (const p of f.marqueeTop) expect(p.y).toBeLessThan(r.minY);
+  for (const p of f.controls) expect(p.y).toBeGreaterThan(r.maxY);
+  const left = Math.min(...f.sides.map((p) => p.x)), right = Math.max(...f.sides.map((p) => p.x));
+  expect(left).toBeLessThan(r.minX);
+  expect(right).toBeGreaterThan(r.maxX);
+}
+
+test('close shot frames the cabinet head at eye level', async ({ page }) => {
   const errors = await open(page);
   await page.evaluate(() => window.scene.show({ step: 0, index: 0, shot: 'close' }));
   await page.waitForTimeout(1000);
   // The camera moves only on rendered frames: let one land after the dolly ends.
   await page.evaluate(() => window.frame());
-  const r = await page.evaluate(() => window.screenRect(0));
-  const smaller = Math.min(r.w, r.h);
-  const extent = r.w <= r.h ? r.maxX - r.minX : r.maxY - r.minY;
-  expect(extent / smaller).toBeGreaterThanOrEqual(0.6);
-  expect(r.minX).toBeGreaterThanOrEqual(0);
-  expect(r.minY).toBeGreaterThanOrEqual(0);
-  expect(r.maxX).toBeLessThanOrEqual(r.w);
-  expect(r.maxY).toBeLessThanOrEqual(r.h);
-  // A strip of the marquee shows above the screen: its lower edge is in frame.
-  const m = await page.evaluate(() => window.marqueeBottom(0));
-  expect(m.x).toBeGreaterThanOrEqual(0);
-  expect(m.x).toBeLessThanOrEqual(m.w);
-  expect(m.y).toBeGreaterThanOrEqual(0);
-  expect(m.y).toBeLessThanOrEqual(m.h);
-  expect(m.y).toBeLessThan(r.minY);
+  const shot = await page.evaluate(() => ({ r: window.screenRect(0), f: window.closeFrame(0), pitch: window.cameraPitch() }));
+  expectFramed(shot);
+  const { r } = shot;
+  // The CRT stays the focus: a quarter of a landscape canvas's width, over
+  // half a portrait one's.
+  expect((r.maxX - r.minX) / r.w).toBeGreaterThanOrEqual(r.w > r.h ? 0.24 : 0.55);
   await page.screenshot({ path: `test-results/scene-close-${test.info().project.name}.png` });
   expect(errors).toEqual([]);
 });
+
+// Reserves as the page measures its strip at these sizes (main.js relayout).
+for (const [w, h, reserve] of [[1280, 800, 0.15], [1920, 1080, 0.12], [390, 844, 0.25], [360, 740, 0.31]]) {
+  test(`close shot clears a bottom strip at ${w}x${h}`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    const shot = await closeShot(page, `?reduced=1&reserve=${reserve}`);
+    expectFramed(shot, h * (1 - reserve));
+    const { r } = shot;
+    expect((r.maxX - r.minX) / r.w).toBeGreaterThanOrEqual(w > h ? 0.22 : 0.55);
+  });
+}
 
 test('pickAt finds a side cabinet', async ({ page }) => {
   await open(page);
@@ -83,7 +113,7 @@ test('reduced motion is instant', async ({ page }) => {
   expect(later.a).toBeCloseTo(first.a, 6);
   later.cam.forEach((v, k) => expect(v).toBeCloseTo(first.cam[k], 6));
   const r = await page.evaluate(() => window.screenRect(2));
-  expect(Math.max(r.maxX - r.minX, r.maxY - r.minY) / Math.min(r.w, r.h)).toBeGreaterThanOrEqual(0.6);
+  expect((r.maxX - r.minX) / r.w).toBeGreaterThanOrEqual(0.22);
 });
 
 test('retarget mid-turn does not jump', async ({ page }) => {
@@ -139,23 +169,24 @@ test('hitsScreen is true only on the front cabinet screen', async ({ page }) => 
   expect(await page.evaluate(({ x, y }) => window.scene.hitsScreen(x, y), front)).toBe(true);
 });
 
-// The front cabinet stays the subject at >= 0.40 of the height (relaxed from
-// 0.45 when the lamp came back into the landscape frame; it measures ~0.42).
+// The front cabinet stays the subject: at least a third of the height, with
+// the whole lamp shade in frame above it.
 test('landscape ring shot keeps the front cabinet large', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await open(page, '?reduced=1');
   await page.evaluate(() => { window.scene.resize(); window.scene.show({ step: 0, index: 0, shot: 'ring' }); });
   await page.evaluate(() => window.frame());
-  expect(await page.evaluate(() => window.cabinetHeightFrac(0))).toBeGreaterThanOrEqual(0.40);
+  expect(await page.evaluate(() => window.cabinetHeightFrac(0))).toBeGreaterThanOrEqual(0.33);
   expect(offCentre(await page.evaluate(() => window.project(0)))).toBeLessThanOrEqual(0.05);
 });
 
 // Spec: the carousel shot has the whole ring and lamp in frame, one visible
-// fixture overhead. Landscape keeps at least the shade's rim in the canvas.
-for (const [w, h] of [[1280, 720], [960, 520], [1440, 560]]) {
-  test(`landscape ring shot shows the lamp fixture at ${w}x${h}`, async ({ page }) => {
+// fixture overhead. Landscape keeps the whole shade in the canvas; with a
+// strip at the foot, the shade and the front cabinet's foot clear it.
+for (const [w, h, reserve] of [[1280, 720, 0], [960, 520, 0], [1440, 560, 0], [1440, 900, 0.15], [1920, 1080, 0.12]]) {
+  test(`landscape ring shot shows the lamp fixture at ${w}x${h}${reserve ? ' over a strip' : ''}`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h });
-    await open(page, '?reduced=1');
+    await open(page, `?reduced=1${reserve ? `&reserve=${reserve}` : ''}`);
     await page.evaluate(() => { window.scene.resize(); window.scene.show({ step: 0, index: 0, shot: 'ring' }); });
     await page.evaluate(() => window.frame());
     const rim = await page.evaluate(() => window.lampRim());
@@ -164,6 +195,21 @@ for (const [w, h] of [[1280, 720], [960, 520], [1440, 560]]) {
     expect(rim.maxY).toBeLessThanOrEqual(rim.h);
     expect(rim.minX).toBeGreaterThanOrEqual(0);
     expect(rim.maxX).toBeLessThanOrEqual(rim.w);
-    expect(await page.evaluate(() => window.cabinetHeightFrac(0))).toBeGreaterThanOrEqual(0.40);
+    // The shade's cap (0.38 m above the rim) is in frame too.
+    const capY = await page.evaluate(() => {
+      const { camera, lamp } = window.scene.debug;
+      camera.updateMatrixWorld();
+      lamp.updateWorldMatrix(true, false);
+      const v = lamp.localToWorld(lamp.position.clone().set(0, 0.38, 0)).project(camera);
+      return (1 - v.y) / 2 * document.getElementById('scene').clientHeight;
+    });
+    expect(capY).toBeGreaterThanOrEqual(0);
+    const foot = await page.evaluate(() => {
+      const { camera, cabinets } = window.scene.debug;
+      const v = cabinets[0].localToWorld(cabinets[0].position.clone().set(0, 0, 0.3)).project(camera);
+      return (1 - v.y) / 2 * document.getElementById('scene').clientHeight;
+    });
+    expect(foot).toBeLessThanOrEqual(h * (1 - reserve));
+    expect(await page.evaluate(() => window.cabinetHeightFrac(0))).toBeGreaterThanOrEqual(0.3);
   });
 }

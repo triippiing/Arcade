@@ -168,11 +168,14 @@ function controls(stickMat, buttonMats, black, chrome) {
   const ball = mesh(new THREE.SphereGeometry(0.022, 24, 16), stickMat);
   ball.position.set(-0.13, 0, 0.09);
   g.add(ball);
+  const tops = [ball];
   [[0.05, 0.012], [0.13, 0.03]].forEach(([x, y], i) => {
     g.add(post(0.021, 0.007, black, x, y, 0.001));
     const cap = post(0.0165, 0.016, buttonMats[i], x, y, 0.001);
     g.add(cap);
+    tops.push(cap);
   });
+  g.userData.tops = tops;   // the joystick's ball and the button caps
   return g;
 }
 
@@ -218,7 +221,8 @@ export function buildCabinet({ color, marquee, cover = null, monogram = '', redu
   const overlay = mesh(new THREE.PlaneGeometry(INNER_W - 0.02, panel.userData.length - 0.02),
     new THREE.MeshStandardMaterial({ map: drawPanelArt(color), roughness: 0.35 }));
   overlay.position.z = 0.0008;
-  panel.add(overlay, controls(plastic(PALETTE.red), [plastic(PALETTE.red), plastic(PALETTE.yellow)], black, chrome));
+  const controlSet = controls(plastic(PALETTE.red), [plastic(PALETTE.red), plastic(PALETTE.yellow)], black, chrome);
+  panel.add(overlay, controlSet);
   group.add(panel);
 
   // Screen: bezel with a hole, the bulged CRT glass and its halo.
@@ -270,6 +274,7 @@ export function buildCabinet({ color, marquee, cover = null, monogram = '', redu
   group.userData = {
     screen,
     marquee: marq,
+    controls: controlSet.userData.tops,
     screenCenter,
     screenSize: { ...SCREEN },
     setPower(p) {

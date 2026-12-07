@@ -284,7 +284,7 @@ test('close shot: no visible control sits on the screen', async ({ page }) => {
   await page.click('#stepup');
   await page.waitForTimeout(1200);
   const s = await frontScreenRect(page);
-  for (const id of ['#prev', '#next', '#back', '#stepup']) {
+  for (const id of ['#prev', '#next', '#back', '#stepup', '#info-title', '#info-play', '#dots']) {
     const el = page.locator(id);
     if (!(await el.isVisible())) continue;
     const b = await el.boundingBox();
@@ -294,14 +294,23 @@ test('close shot: no visible control sits on the screen', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-for (const [width, height] of [[390, 844], [390, 520], [680, 900]]) {
-  test(`stage aspect stays in the portrait range at ${width}x${height}`, async ({ page }) => {
+// The stage is the whole first screen: edge to edge, the viewport's height.
+for (const [width, height] of [[390, 844], [360, 740], [390, 520], [1280, 800], [1920, 1080]]) {
+  test(`stage fills the viewport at ${width}x${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     const errors = await open(page);
-    const box = await page.locator('#scene').boundingBox();
-    const aspect = box.width / box.height;
-    expect(aspect).toBeGreaterThanOrEqual(0.46);
-    expect(aspect).toBeLessThanOrEqual(0.9);
+    const vw = await page.evaluate(() => document.documentElement.clientWidth);
+    for (const id of ['#stage', '#scene']) {
+      const box = await page.locator(id).boundingBox();
+      expect(box.x, id).toBe(0);
+      expect(box.y, id).toBe(0);
+      expect(Math.abs(box.width - vw), `${id} width`).toBeLessThanOrEqual(1);
+      expect(Math.abs(box.height - height), `${id} height`).toBeLessThanOrEqual(2);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(vw);
+    // No visible header above it; the h1 is for screen readers.
+    await expect(page.locator('h1')).toHaveText('Arcade');
+    await expect(page.locator('h1')).toHaveClass(/visually-hidden/);
     expect(errors).toEqual([]);
   });
 }
@@ -320,35 +329,100 @@ test('landscape ring shot: the front cabinet is the subject', async ({ page }) =
   });
   const box = await page.locator('#scene').boundingBox();
   expect(box.width / box.height).toBeGreaterThan(1);
-  // Relaxed from 0.45 to 0.40 when the lamp came back into the landscape frame.
-  expect(frac).toBeGreaterThanOrEqual(0.40);
+  // The full-screen stage frames the whole lamp and ring above the strip; the
+  // front cabinet measures about a third of the height.
+  expect(frac).toBeGreaterThanOrEqual(0.3);
   expect(errors).toEqual([]);
 });
 
-// Laptops: the first screen names the front game and offers Play, in both shots.
-for (const [width, height] of [[1280, 800], [1440, 900]]) {
-  test(`title and Play are above the fold at ${width}x${height}`, async ({ page }) => {
-    test.skip(test.info().project.name !== 'desktop', 'laptop sizes');
-    test.slow(); // a boot and a dolly: slow under software GL on a busy machine
-    await page.setViewportSize({ width, height });
-    const errors = await open(page);
-    const inView = async () => {
-      expect(await page.evaluate(() => window.scrollY)).toBe(0);
-      for (const id of ['#info-title', '#info-play']) {
-        const b = await page.locator(id).boundingBox();
-        expect(b, id).not.toBeNull();
-        expect(b.y, `${id} top`).toBeGreaterThanOrEqual(0);
-        expect(b.y + b.height, `${id} bottom`).toBeLessThanOrEqual(height);
-        expect(b.x + b.width, `${id} right`).toBeLessThanOrEqual(width);
-      }
-    };
-    await inView();
-    await page.click('#stepup');
-    await expect(page.locator('html')).toHaveClass(/\bshot-close\b/);
-    await page.waitForTimeout(1000);
-    await inView();
-    expect(errors).toEqual([]);
-  });
+// The close shot, measured on the page: the CRT glass, the marquee's top
+// edge, the cabinet's outer side edges and the joystick and buttons, in
+// client pixels, plus the camera's pitch.
+const closeFrame = (page) => page.evaluate(() => {
+  const { camera, cabinets } = window.__arcade.debug;
+  const cab = cabinets[window.__arcade.state.index];
+  const { screen, screenSize: { w, h }, marquee, controls } = cab.userData;
+  const r = document.getElementById('scene').getBoundingClientRect();
+  camera.updateMatrixWorld();
+  cab.updateWorldMatrix(true, true);
+  const V = (x, y, z) => screen.position.clone().set(x, y, z);
+  const px = (v) => { v.project(camera); return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height, z: v.z }; };
+  const glass = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => px(screen.localToWorld(V(sx * w / 2, sy * h / 2, 0))));
+  const mq = marquee.geometry.parameters;
+  const dir = camera.getWorldDirection(V(0, 0, 0));
+  return {
+    canvas: { left: r.left, top: r.top, right: r.right, bottom: r.bottom },
+    glass: {
+      left: Math.min(...glass.map((p) => p.x)), right: Math.max(...glass.map((p) => p.x)),
+      top: Math.min(...glass.map((p) => p.y)), bottom: Math.max(...glass.map((p) => p.y)),
+    },
+    marqueeTop: [-1, 1].map((sx) => px(marquee.localToWorld(V(sx * mq.width / 2, mq.height / 2, 0)))),
+    sides: [-1, 1].flatMap((sx) => [[0.2, 1.02], [0.07, 1.44], [0.2, 1.74], [0.18, 1.8]]
+      .map(([z, y]) => px(cab.localToWorld(V(sx * 0.3425, y, z))))),
+    controls: controls.map((c) => px(c.localToWorld(V(0, 0, 0)))),
+    pitch: Math.asin(dir.y),
+  };
+});
+
+const overlap = (a, b) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+
+// The first screen names the front game and offers Play, in both shots, on
+// laptops and phones; nothing on the stage overlaps, and in the close shot
+// the CRT glass sits clear of the strip and every control.
+const FIRST_SCREEN = { desktop: [[1280, 800], [1440, 900], [1920, 1080]], phone: [[390, 844], [360, 740]] };
+for (const project of ['desktop', 'phone']) {
+  for (const [width, height] of FIRST_SCREEN[project]) {
+    test(`first screen at ${width}x${height}: title and Play in view, close shot framed`, async ({ page }) => {
+      test.skip(test.info().project.name !== project, `${project} sizes`);
+      test.slow(); // a boot and a dolly: slow under software GL on a busy machine
+      await page.setViewportSize({ width, height });
+      const errors = await open(page);
+      const controls = async (ids) => {
+        expect(await page.evaluate(() => window.scrollY)).toBe(0);
+        const boxes = [];
+        for (const id of ids) {
+          const b = await page.locator(id).boundingBox();
+          expect(b, id).not.toBeNull();
+          expect(b.x, `${id} left`).toBeGreaterThanOrEqual(0);
+          expect(b.y, `${id} top`).toBeGreaterThanOrEqual(0);
+          expect(b.x + b.width, `${id} right`).toBeLessThanOrEqual(width);
+          expect(b.y + b.height, `${id} bottom`).toBeLessThanOrEqual(height);
+          boxes.push([id, b]);
+        }
+        for (let a = 0; a < boxes.length; a++) {
+          for (let b = a + 1; b < boxes.length; b++) {
+            expect(overlap(boxes[a][1], boxes[b][1]), `${boxes[a][0]} overlaps ${boxes[b][0]}`).toBe(false);
+          }
+        }
+        return Object.fromEntries(boxes);
+      };
+      await controls(['#info-title', '#info-play', '#stepup', '#dots', '#prev', '#next']);
+      await page.click('#stepup');
+      await expect(page.locator('html')).toHaveClass(/\bshot-close\b/);
+      await page.waitForTimeout(1000);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+      const box = await controls(['#info-title', '#info-play', '#dots', '#prev', '#next', '#back']);
+      const f = await closeFrame(page);
+      const strip = await page.locator('#strip').boundingBox();
+      // Eye level: the camera looks at most slightly down.
+      expect(Math.abs(f.pitch)).toBeLessThanOrEqual(0.12);
+      // The glass is above the strip and clear of every control.
+      expect(f.glass.top).toBeGreaterThanOrEqual(f.canvas.top);
+      expect(f.glass.bottom).toBeLessThanOrEqual(strip.y);
+      const glass = { x: f.glass.left, y: f.glass.top, width: f.glass.right - f.glass.left, height: f.glass.bottom - f.glass.top };
+      for (const [id, b] of Object.entries(box)) expect(overlap(b, glass), `${id} over the CRT`).toBe(false);
+      // The marquee's top edge, both side edges and the controls are in the canvas.
+      const inCanvas = (p) => p.z < 1 && p.x >= f.canvas.left && p.x <= f.canvas.right && p.y >= f.canvas.top && p.y <= f.canvas.bottom;
+      for (const p of f.marqueeTop) expect(inCanvas(p), 'marquee top edge').toBe(true);
+      for (const p of f.sides) expect(inCanvas(p), 'cabinet side edge').toBe(true);
+      for (const p of f.controls) expect(inCanvas(p), 'joystick or button').toBe(true);
+      // The controls sit above the strip's words and buttons.
+      for (const p of f.controls) expect(p.y).toBeLessThan(box['#info-title'].y);
+      // The CRT is still the focus.
+      expect((f.glass.right - f.glass.left) / width).toBeGreaterThanOrEqual(project === 'phone' ? 0.55 : 0.22);
+      expect(errors).toEqual([]);
+    });
+  }
 }
 
 const frames = (page) => page.evaluate(() => window.__arcade.debug.frames);

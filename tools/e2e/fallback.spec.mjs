@@ -1,5 +1,5 @@
 // The page a visitor gets without WebGL (or before the scene is ready): the
-// generated game list, restyled, plus the header and footer copy.
+// generated game list, restyled, under a visually hidden h1, plus the footer.
 import { test, expect } from '@playwright/test';
 
 const SLUGS = [
@@ -10,8 +10,6 @@ const SLUGS = [
   'safeguarded-copy',
 ];
 
-const LEDE = 'Short browser games about keeping data alive while something tries to destroy it. Pick a cabinet and play.';
-const STATUS = 'Free play. No coins, no accounts.';
 const FOOTER = 'Every game runs entirely in your browser. Scores are saved on this device and are never uploaded.';
 const FONT_HOSTS = new Set(['fonts.googleapis.com', 'fonts.gstatic.com']);
 
@@ -29,12 +27,20 @@ test('fallback list shows every game', async ({ page }) => {
   }
 });
 
-test('header copy is verbatim', async ({ page }) => {
+// No visible header: the tab title and a screen-reader h1 say Arcade; the
+// footer line stays verbatim.
+test('page title, hidden h1 and footer', async ({ page }) => {
   await page.goto('./');
+  await expect(page).toHaveTitle('Arcade');
+  await expect(page.locator('h1')).toHaveCount(1);
   await expect(page.locator('h1')).toHaveText('Arcade');
-  await expect(page.locator('.lede')).toHaveText(LEDE);
-  await expect(page.locator('.status')).toHaveText(STATUS);
+  const h1 = await page.locator('h1').boundingBox();
+  expect(h1.width * h1.height).toBeLessThanOrEqual(1);
+  await expect(page.locator('header, .lede, .status')).toHaveCount(0);
   await expect(page.locator('footer')).toHaveText(FOOTER);
+  // The list starts near the top of the page.
+  const first = await page.locator('#games .game').first().boundingBox();
+  expect(first.y).toBeLessThan(120);
 });
 
 test('no third-party requests besides Google Fonts', async ({ page }) => {

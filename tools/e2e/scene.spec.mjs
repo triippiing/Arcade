@@ -215,3 +215,54 @@ for (const [w, h, reserve] of [[1280, 720, 0], [960, 520, 0], [1440, 560, 0], [1
     expect(await page.evaluate(() => window.cabinetHeightFrac(0))).toBeGreaterThanOrEqual(0.3);
   });
 }
+
+// Grounding: a PMREM environment from a softbox scene gives the glossy paint,
+// plastic and chrome something to reflect.
+test('scene has an environment map', async ({ page }) => {
+  await open(page, '?reduced=1');
+  const env = await page.evaluate(() => {
+    const e = window.scene.debug.ring.parent.environment;
+    return { isTexture: !!e?.isTexture, mapping: e?.mapping };
+  });
+  expect(env.isTexture).toBe(true);
+});
+
+// The environment must not wash out the picture: the CRT's centre-to-edge
+// contrast and the marquee title's contrast stay within 10% of what they were
+// at 0e757cb (no environment), measured in the close shot with reduced motion.
+const BASELINE = { '1280x800': { crt: 1.564, marquee: 6.10 }, '390x844': { crt: 1.711, marquee: 6.04 } };
+for (const [size, base] of Object.entries(BASELINE)) {
+  test(`crt and marquee keep contrast at ${size}`, async ({ page }) => {
+    const [w, h] = size.split('x').map(Number);
+    await page.setViewportSize({ width: w, height: h });
+    await open(page, '?reduced=1');
+    await page.evaluate(() => { window.scene.resize(); window.scene.show({ step: 0, index: 0, shot: 'close' }); });
+    await page.evaluate(() => window.frame());
+    const c = await page.evaluate(() => window.pictureContrast(0));
+    expect(c.crt).toBeGreaterThanOrEqual(base.crt * 0.9);
+    expect(c.marquee).toBeGreaterThanOrEqual(base.marquee * 0.9);
+  });
+}
+
+// The how-to-play card on the control panel is legible in the close shot: its
+// smallest text is at least 9 CSS px tall (cap height) on the smallest phone
+// and on a laptop. No strip (Task 3 removes it).
+//
+// KNOWN UNMET (Task 1 report): not reachable with the approved close shot.
+// Without the strip a laptop's close shot ends about 1.5 cm in front of the
+// buttons, so only the strip of panel behind them (about 4.5 cm by 38 cm) is
+// in frame on every screen; the blurb and controls line fit there at about
+// 3 CSS px cap height at 1280x800 and 1.4 px at 360x740. test.fail keeps the
+// requirement on record and turns red once a fix makes it pass.
+for (const [w, h] of [[360, 740], [1280, 800]]) {
+  test(`card text cap height at ${w}x${h}`, async ({ page }) => {
+    test.fail(true, 'card legibility not reachable with the approved close shot: see the Task 1 report');
+    await page.setViewportSize({ width: w, height: h });
+    await open(page, '?reduced=1');
+    await page.evaluate(() => { window.scene.resize(); window.scene.show({ step: 0, index: 0, shot: 'close' }); });
+    await page.evaluate(() => window.frame());
+    const card = await page.evaluate(() => window.cardText(0));
+    expect(card.inView).toBe(true);
+    expect(card.cap).toBeGreaterThanOrEqual(9);
+  });
+}

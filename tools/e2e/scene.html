@@ -22,13 +22,18 @@
 import * as THREE from 'three';
 import { createArcadeScene } from '../../assets/js/scene.js';
 
-const fixture = (slug, title, cabinet, marquee, monogram) => ({
+const fixture = (slug, title, cabinet, marquee, monogram, extra = {}) => ({
   slug, title, marquee, cabinet, monogram,
   cover: `../../games/${slug}/cover.png`,
-  isNew: false, href: `../../games/${slug}/`, blurb: '', tags: [], controls: '',
+  isNew: false, href: `../../games/${slug}/`, blurb: '', tags: [], controls: '', ...extra,
 });
 const games = [
-  fixture('fcm5-brick-build', 'FCM5 Brick Build', '#0f62fe', 'FCM5 Brick Build', 'FB'),
+  // The first game carries the longest real blurb and controls line, and the New badge.
+  fixture('fcm5-brick-build', 'FCM5 Brick Build', '#0f62fe', 'FCM5 Brick Build', 'FB', {
+    isNew: true,
+    blurb: "Build IBM's FlashCore Module 5 brick by brick: 12 doors, one each weekday from 9 to 24 December, each with new pieces and a fact about the real drive.",
+    controls: 'Drag pieces from the tray onto their outlines. Drag to turn the model, scroll or pinch to zoom.',
+  }),
   fixture('mini-golf', 'Mini Golf', '#1f9d55', 'Mini Golf', 'MG'),
   fixture('safeguarded-copy-halloween', 'SGC Halloween', '#f26b1d', 'SGC Halloween', 'SC'),
   fixture('apple-bobbing', 'Apple Bobbing', '#c8243b', 'Apple Bobbing', 'AB'),
@@ -110,14 +115,14 @@ window.closeFrame = (i) => {
     v.project(camera);
     return { x: (v.x + 1) / 2 * canvas.clientWidth, y: (1 - v.y) / 2 * canvas.clientHeight, z: v.z };
   };
-  const { marquee, controls } = cab.userData;
+  const { marquee, framePoints } = cab.userData;
   const mq = marquee.geometry.parameters;
   const x = 0.33 + 0.0125;
   return {
     marqueeTop: [-1, 1].map((sx) => px(marquee.localToWorld(new THREE.Vector3(sx * mq.width / 2, mq.height / 2, 0)))),
     sides: [-1, 1].flatMap((sx) => [[0.2, 1.02], [0.07, 1.44], [0.2, 1.74], [0.18, 1.8]]
       .map(([z, y]) => px(cab.localToWorld(new THREE.Vector3(sx * x, y, z))))),
-    controls: controls.map((c) => px(c.localToWorld(new THREE.Vector3()))),
+    controls: framePoints.map((c) => px(c.localToWorld(new THREE.Vector3()))),
     w: canvas.clientWidth, h: canvas.clientHeight,
   };
 };
@@ -132,6 +137,85 @@ window.cameraPitch = () => {
 window.clientOf = (i) => {
   const p = window.project(i), r = canvas.getBoundingClientRect();
   return { x: r.left + p.x, y: r.top + p.y };
+};
+
+// Render the current view now and read it back (the drawing buffer is only
+// valid in the task that rendered it). Returns the image in canvas pixels
+// and the CSS-to-pixel scale.
+function grab() {
+  const { renderer, camera, ring } = window.scene.debug;
+  renderer.render(ring.parent, camera);
+  const el = renderer.domElement;
+  const c2 = document.createElement('canvas');
+  c2.width = el.width; c2.height = el.height;
+  const ctx = c2.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(el, 0, 0);
+  return { img: ctx.getImageData(0, 0, c2.width, c2.height), k: el.width / el.clientWidth };
+}
+const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+function lumAt(img, x, y) {
+  const i = (Math.round(y) * img.width + Math.round(x)) * 4, d = img.data;
+  return 0.2126 * lin(d[i]) + 0.7152 * lin(d[i + 1]) + 0.0722 * lin(d[i + 2]);
+}
+// Relative luminances of the pixels in the box (canvas pixels).
+function boxLums(img, x0, y0, x1, y1) {
+  const out = [];
+  for (let y = Math.max(0, y0); y < Math.min(img.height, y1); y++) {
+    for (let x = Math.max(0, x0); x < Math.min(img.width, x1); x++) out.push(lumAt(img, x, y));
+  }
+  return out;
+}
+const mean = (a) => a.reduce((s, v) => s + v, 0) / Math.max(1, a.length);
+const pct = (a, p) => { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
+
+// Picture contrast for cabinet i in the current shot. CRT: mean luminance of
+// the glass's middle (30% box) over a band just inside its edge (5-15% in),
+// as a contrast ratio. Marquee: its lightest 5% against its darkest 5% (the
+// title strokes), as a WCAG-style contrast ratio.
+window.pictureContrast = (i) => {
+  const { img, k } = grab();
+  const r = window.screenRect(i);
+  const [x0, y0, x1, y1] = [r.minX, r.minY, r.maxX, r.maxY].map((v) => v * k);
+  const w = x1 - x0, h = y1 - y0;
+  const centre = boxLums(img, x0 + 0.35 * w, y0 + 0.35 * h, x0 + 0.65 * w, y0 + 0.65 * h);
+  const band = [
+    ...boxLums(img, x0 + 0.05 * w, y0 + 0.2 * h, x0 + 0.15 * w, y0 + 0.8 * h),
+    ...boxLums(img, x1 - 0.15 * w, y0 + 0.2 * h, x1 - 0.05 * w, y0 + 0.8 * h),
+    ...boxLums(img, x0 + 0.2 * w, y0 + 0.05 * h, x0 + 0.8 * w, y0 + 0.15 * h),
+    ...boxLums(img, x0 + 0.2 * w, y1 - 0.15 * h, x0 + 0.8 * w, y1 - 0.05 * h),
+  ];
+  const m = window.scene.debug.cabinets[i].userData.marquee;
+  const { width: mw, height: mh } = m.geometry.parameters;
+  const corners = [[-1, -1], [1, 1]].map(([sx, sy]) => toCanvas(m, sx * mw * 0.45, sy * mh * 0.4));
+  const mx0 = Math.min(corners[0].x, corners[1].x) * k, mx1 = Math.max(corners[0].x, corners[1].x) * k;
+  const my0 = Math.min(corners[0].y, corners[1].y) * k, my1 = Math.max(corners[0].y, corners[1].y) * k;
+  const marq = boxLums(img, mx0, my0, mx1, my1);
+  return {
+    crt: (mean(centre) + 0.05) / (mean(band) + 0.05),
+    marquee: (pct(marq, 0.95) + 0.05) / (pct(marq, 0.05) + 0.05),
+  };
+};
+
+// The how-to-play card on cabinet i: its smallest printed text's cap height
+// in CSS pixels as drawn now, and whether the card's middle is in the canvas.
+window.cardText = (i) => {
+  const card = window.scene.debug.cabinets[i].userData.card;
+  const { camera } = window.scene.debug;
+  camera.updateMatrixWorld();
+  card.updateWorldMatrix(true, false);
+  const { width, height } = card.geometry.parameters;
+  const tex = card.material.map;
+  const px = (x, y) => {
+    const v = new THREE.Vector3(x, y, 0).applyMatrix4(card.matrixWorld).project(camera);
+    return { x: (v.x + 1) / 2 * canvas.clientWidth, y: (1 - v.y) / 2 * canvas.clientHeight, z: v.z };
+  };
+  const top = px(0, height / 2), bottom = px(0, -height / 2), mid = px(0, 0);
+  const cssPerTexel = Math.hypot(top.x - bottom.x, top.y - bottom.y) / tex.image.height;
+  return {
+    cap: tex.userData.capHeightPx * cssPerTexel,
+    inView: mid.z < 1 && mid.x >= 0 && mid.x <= canvas.clientWidth && mid.y >= 0 && mid.y <= canvas.clientHeight,
+    w: canvas.clientWidth, h: canvas.clientHeight,
+  };
 };
 
 window.ringAngle = () => window.scene.debug.ring.rotation.y;

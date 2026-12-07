@@ -359,7 +359,7 @@ test('landscape ring shot: the front cabinet is the subject', async ({ page }) =
 const closeFrame = (page) => page.evaluate(() => {
   const { camera, cabinets } = window.__arcade.debug;
   const cab = cabinets[window.__arcade.state.index];
-  const { screen, screenSize: { w, h }, marquee, controls } = cab.userData;
+  const { screen, screenSize: { w, h }, marquee, framePoints: controls } = cab.userData;
   const r = document.getElementById('scene').getBoundingClientRect();
   camera.updateMatrixWorld();
   cab.updateWorldMatrix(true, true);

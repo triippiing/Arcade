@@ -3,7 +3,7 @@
 // renderer, lights, ring, camera and animation.
 import * as THREE from 'three';
 import { CABINET, buildCabinet } from './cabinet.js';
-import { loadCover, toColor } from './textures.js';
+import { floorRoughness, loadCover, stepUpTexture, toColor } from './textures.js';
 import { ringAngle, ringRadius } from './carousel-state.js';
 
 const GROUND = '#141113';
@@ -147,6 +147,58 @@ function turntable(radius) {
   return g;
 }
 
+// --- Environment ---------------------------------------------------------
+
+// The reflections' world: a near-black warm room with a few soft boxes, after
+// fcm5-brick-build's softboxes(). The lamp is the bright one overhead and a
+// little in front; two tall dim strips stand off to the front sides and a
+// faint broad panel sits behind the viewer. It lights almost nothing itself
+// (the room stays one lamp in the dark); it gives clear coat, plastic and
+// chrome something to reflect. Built once with PMREM; dispose the texture.
+const ENV_BOXES = [
+  // [colour, level, direction, width, height]: small and bright, so they show
+  // as highlights on gloss and add little light to matte faces.
+  ['#ffe2bd', 14, [0, 1, 0.35], 1.4, 1.4],         // the lamp
+  ['#ffd7ae', 1.6, [-0.85, 0.15, 0.5], 0.5, 6],     // strips, front left and right
+  ['#ffd7ae', 1.3, [0.85, 0.2, 0.55], 0.5, 6],
+  ['#f6d3b0', 0.12, [0, 0.25, 1], 8, 3],            // the room behind the viewer
+  ['#6a4a3a', 0.06, [0, -1, 0.2], 12, 12],          // warm floor bounce
+];
+export function createEnvironment(renderer) {
+  const room = new THREE.Scene();
+  room.add(new THREE.Mesh(new THREE.SphereGeometry(20, 24, 12),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color('#120d0c').multiplyScalar(0.5), side: THREE.BackSide })));
+  for (const [colour, level, dir, w, h] of ENV_BOXES) {
+    const box = new THREE.Mesh(new THREE.PlaneGeometry(w, h),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(colour).multiplyScalar(level), side: THREE.DoubleSide }));
+    box.position.fromArray(dir).normalize().multiplyScalar(10);
+    box.lookAt(0, 0, 0);
+    room.add(box);
+  }
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const env = pmrem.fromScene(room, 0.03).texture;
+  env.userData = { kind: 'environment' };
+  pmrem.dispose();
+  room.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+  return env;
+}
+
+// The lit floor decal in front of the front cabinet: STEP UP, so a first
+// visit knows the front cabinet takes a tap. Fixed to the room, not the ring.
+function stepUpDecal() {
+  const tex = stepUpTexture();
+  const mat = new THREE.MeshBasicMaterial({
+    map: tex, color: new THREE.Color('#ffe2bd').multiplyScalar(0.55), transparent: true, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -4,
+  });
+  const w = 0.62, h = (w * tex.image.height) / tex.image.width;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+  m.name = 'step-up';
+  m.rotation.x = -Math.PI / 2;
+  m.raycast = () => {};
+  return m;
+}
+
 // --- Disposal --------------------------------------------------------------
 
 function disposeTree(root) {
@@ -159,14 +211,15 @@ function disposeTree(root) {
       m.dispose();
     }
   });
-  // The satin roughness map is cached and shared across cabinets.
-  for (const t of textures) if (t.userData?.kind !== 'satin') t.dispose();
+  // Shared maps (textures.js marks them) are cached for every cabinet.
+  for (const t of textures) if (!t.userData?.shared) t.dispose();
 }
 
 // --- Scene -----------------------------------------------------------------
 
 export async function createArcadeScene(canvas, games, { reducedMotion = false, onProgress } = {}) {
-  await document.fonts.load('40px Bungee');
+  // Marquees, labels and cards are printed to canvas once: fonts first.
+  await Promise.all(['40px Bungee', '16px Rubik', '500 16px Rubik'].map((f) => document.fonts.load(f).catch(() => [])));
   const count = games.length;
   const radius = ringRadius(count);
 
@@ -181,16 +234,24 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(GROUND);
   scene.fog = new THREE.Fog(GROUND, radius + 3, radius + 11);
+  const environment = createEnvironment(renderer);
+  scene.environment = environment;
 
   // Low warm fill so back cabinets fall into shadow but keep their shape.
-  scene.add(new THREE.HemisphereLight('#ffe4c8', '#1a1012', 0.26));
+  scene.add(new THREE.HemisphereLight('#ffe4c8', '#1a1012', 0.22));
 
-  // Floor: slightly glossy, catching the pool.
-  const floor = new THREE.Mesh(new THREE.CircleGeometry(40, 64),
-    new THREE.MeshStandardMaterial({ color: '#1c1718', roughness: 0.38, metalness: 0.05 }));
+  // Floor: a faint sheen under the lamp, broken up by patches of polish and
+  // dull (the roughness map, about 2 m a tile).
+  const floorMap = floorRoughness();
+  floorMap.repeat.set(40, 40);
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(40, 64), new THREE.MeshStandardMaterial({
+    color: '#1c1718', roughness: 0.75, roughnessMap: floorMap, metalness: 0.05, envMapIntensity: 0.6,
+  }));
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
-  scene.add(floor, turntable(radius + CABINET.depth * 0.75));
+  const decal = stepUpDecal();
+  decal.position.set(0, 0.006, radius + CABINET.depth / 2 + 0.42);
+  scene.add(floor, turntable(radius + CABINET.depth * 0.75), decal);
 
   // The lamp: fixture, spotlight, beam and pool, all over the front position.
   const lampPos = new THREE.Vector3(0, LAMP_Y, radius + LAMP_FORWARD);
@@ -231,7 +292,9 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
   // The marquee is seen at a steep angle from the ring shot: full anisotropy keeps its words sharp.
   const anisotropy = renderer.capabilities.getMaxAnisotropy();
   const cabinets = games.map((g, i) => {
-    const cab = buildCabinet({ color: g.cabinet, marquee: g.marquee, cover: covers[i], monogram: g.monogram, reducedMotion });
+    const cab = buildCabinet({
+      color: g.cabinet, marquee: g.marquee, cover: covers[i], monogram: g.monogram, reducedMotion, howTo: g,
+    });
     const a = (i * 2 * Math.PI) / count;
     cab.position.set(radius * Math.sin(a), 0, radius * Math.cos(a));
     cab.rotation.y = a;
@@ -336,7 +399,7 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     const [hz, hy] = CLOSE_FRAME.at(-1);
     frame.push(new THREE.Vector3(0, hy + m, hz + radius));
     // The joystick's ball and the button caps, with a little room round each.
-    for (const c of u.controls) {
+    for (const c of u.framePoints) {
       const p = atFront(c, 0, 0, 0);
       frame.push(p, p.clone().add(new THREE.Vector3(0, -0.02, 0)), p.clone().add(new THREE.Vector3(0, 0.03, 0)));
     }
@@ -562,10 +625,11 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
       document.removeEventListener('visibilitychange', schedule);
       canvas.removeEventListener('webglcontextlost', onContextLost);
       disposeTree(scene);
+      environment.dispose();
       renderer.dispose();
       lost.length = 0;
     },
     // Test-only. frames counts renders, so tests can see the loop idle.
-    debug: { camera, ring, cabinets, renderer, lamp, get frames() { return frames; } },
+    debug: { scene, camera, ring, cabinets, renderer, lamp, get frames() { return frames; } },
   };
 }

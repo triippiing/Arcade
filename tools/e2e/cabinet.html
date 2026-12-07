@@ -18,7 +18,7 @@
 // lighting rig is Task 5's; these lights live in this page only.
 import * as THREE from 'three';
 import { CABINET, buildCabinet } from '../../assets/js/cabinet.js';
-import { drawMarquee, drawMonogram, loadCover } from '../../assets/js/textures.js';
+import { drawHowToCard, drawMarquee, drawMonogram, loadCover } from '../../assets/js/textures.js';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(1);
@@ -71,11 +71,11 @@ function setView(name) {
 window.CABINET = CABINET;
 
 window.build = async ({ color = '#0f62fe', marquee = 'FCM5 Brick Build', coverUrl = null,
-  monogram = 'FB', reducedMotion = true } = {}) => {
-  await document.fonts.load('40px Bungee');
+  monogram = 'FB', reducedMotion = true, howTo = null } = {}) => {
+  await Promise.all(['40px Bungee', '16px Rubik', '500 16px Rubik'].map((f) => document.fonts.load(f)));
   if (cabinet) scene.remove(cabinet);
   const cover = coverUrl ? await loadCover(coverUrl) : null;
-  cabinet = buildCabinet({ color, marquee, cover, monogram, reducedMotion });
+  cabinet = buildCabinet({ color, marquee, cover, monogram, reducedMotion, howTo });
   scene.add(cabinet);
   cabinet.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(cabinet);
@@ -93,7 +93,27 @@ window.build = async ({ color = '#0f62fe', marquee = 'FCM5 Brick Build', coverUr
     uMapIsCover: !!cover && uMap === cover,
     screenSize: u.screenSize,
     uPower: u.screen?.material?.uniforms?.uPower?.value,
+    controls: Object.fromEntries(Object.entries(u.controls || {}).map(([k, o]) => [k, {
+      isObject3D: !!o?.isObject3D, action: o?.userData?.action ?? null, inCabinet: !!o && isIn(o, cabinet),
+    }])),
+    distinctControls: new Set(Object.values(u.controls || {})).size,
+    card: u.card ? {
+      isMesh: !!u.card.isMesh,
+      isCanvas: u.card.material?.map?.image instanceof HTMLCanvasElement,
+      size: u.card.material?.map?.image ? [u.card.material.map.image.width, u.card.material.map.image.height] : null,
+    } : null,
   };
+};
+
+function isIn(o, root) {
+  for (let p = o; p; p = p.parent) if (p === root) return true;
+  return false;
+}
+
+window.howToCard = async (game) => {
+  await Promise.all(['40px Bungee', '16px Rubik', '500 16px Rubik'].map((f) => document.fonts.load(f)));
+  const { canvas, capHeightPx, ...rest } = drawHowToCard(game);
+  return { isCanvas: canvas instanceof HTMLCanvasElement, w: canvas.width, h: canvas.height, capHeightPx, ...rest };
 };
 
 window.fitMarquee = async (text, color) => {

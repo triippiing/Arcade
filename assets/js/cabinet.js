@@ -1,7 +1,10 @@
 // One classic 90s upright cabinet, built in code from an extruded side
 // profile. Origin at floor centre, facing +Z. Profiles are [z, y] in metres.
 import * as THREE from 'three';
-import { drawMarquee, drawMonogram, drawPanelArt, satinRoughness, shade, toColor } from './textures.js';
+import {
+  HOW_TO_CARD, NORMAL_GAIN, drawHowToCard, drawMarquee, drawMonogram, drawPanelArt, laminateRoughness,
+  orangePeelNormal, satinRoughness, shade, stickerTexture, toColor,
+} from './textures.js';
 import { createCrtMaterial, createHaloMaterial } from './crt.js';
 
 export const CABINET = { height: 1.8, width: 0.66, depth: 0.8 };
@@ -143,10 +146,15 @@ function tMoulding(mat) {
   return group;
 }
 
+
+// The coin door. Its two lit coin slots, housings and reject buttons are one
+// group (the coin control); the FREE PLAY sticker sits above them.
 function coinDoor(steel, chrome, slotMats) {
   const g = new THREE.Group();
   g.add(mesh(plate(roundedRect(0.25, 0.30, 0.012), 0.01), steel));
   g.add(mesh(plate(roundedRect(0.226, 0.276, 0.008), 0.004, 0.001).translate(0, 0, 0.01), steel));
+  const coin = new THREE.Group();
+  coin.name = 'coin';
   for (const sx of [-1, 1]) {
     const housing = mesh(plate(roundedRect(0.058, 0.1, 0.008, sx * 0.055, 0.05), 0.012), chrome);
     housing.position.z = 0.012;
@@ -155,44 +163,90 @@ function coinDoor(steel, chrome, slotMats) {
     const slit = mesh(new THREE.PlaneGeometry(0.004, 0.04), slotMats.slit, false);
     slit.position.set(sx * 0.055, 0.052, 0.0250);
     const ret = post(0.009, 0.01, chrome, sx * 0.055, -0.03, 0.012, 16);
-    g.add(housing, lit, slit, ret);
+    coin.add(housing, lit, slit, ret);
   }
-  g.add(post(0.011, 0.012, chrome, 0, -0.1, 0.012, 20));
-  return g;
+  g.add(coin, post(0.011, 0.012, chrome, 0, -0.1, 0.012, 20));
+  const sticker = mesh(new THREE.PlaneGeometry(0.16, 0.04), new THREE.MeshStandardMaterial({
+    map: stickerTexture(), roughness: 0.55, polygonOffset: true, polygonOffsetFactor: -2,
+  }), false);
+  sticker.name = 'sticker';
+  sticker.receiveShadow = true;
+  sticker.position.set(0, 0.118, 0.0142);
+  sticker.raycast = () => {};
+  g.add(sticker);
+  return { group: g, coin };
 }
 
-function controls(stickMat, buttonMats, black, chrome) {
+// Arcade push button cap: domed, with a softly rounded rim. Origin at its
+// middle (as the old cylinder's), so the close shot frames it the same and it
+// can travel down along +Z.
+const BUTTON = { r: 0.0165, h: 0.016 };
+function buttonCapGeometry() {
+  const { r, h } = BUTTON;
+  const profile = [[0, 0], [r, 0], [r, h - 0.003], [r - 0.0015, h - 0.0006], [r * 0.7, h - 0.0004], [0, h - 0.0012]]
+    .map(([x, y]) => new THREE.Vector2(x, y));
+  return new THREE.LatheGeometry(profile, 28).rotateX(Math.PI / 2).translate(0, 0, -h / 2);
+}
+
+// Joystick, START and BACK on the control panel, in the panel face's space
+// (+Y up the slope, +Z out of it). The stick (shaft and ball) pivots at its
+// foot; the dust washer stays put.
+export const PANEL_LAYOUT = { stick: [-0.13, 0], start: [0.05, 0.012], back: [0.13, 0.03] };
+function panelControls({ stickMat, startMat, backMat, black, chrome }) {
   const g = new THREE.Group();
-  g.add(post(0.032, 0.004, black, -0.13, 0, 0.001));
-  g.add(post(0.006, 0.075, chrome, -0.13, 0, 0.004, 12));
+  const [sx, sy] = PANEL_LAYOUT.stick;
+  g.add(post(0.032, 0.004, black, sx, sy, 0.001));
+  const stick = new THREE.Group();
+  stick.name = 'stick';
+  stick.position.set(sx, sy, 0.004);
+  stick.add(post(0.006, 0.075, chrome, 0, 0, 0, 12));
   const ball = mesh(new THREE.SphereGeometry(0.022, 24, 16), stickMat);
-  ball.position.set(-0.13, 0, 0.09);
-  g.add(ball);
-  const tops = [ball];
-  [[0.05, 0.012], [0.13, 0.03]].forEach(([x, y], i) => {
+  ball.position.set(0, 0, 0.086);
+  stick.add(ball);
+  g.add(stick);
+  const capGeo = buttonCapGeometry();
+  const button = ([x, y], mat, name) => {
     g.add(post(0.021, 0.007, black, x, y, 0.001));
-    const cap = post(0.0165, 0.016, buttonMats[i], x, y, 0.001);
+    const cap = mesh(capGeo, mat);
+    cap.name = name;
+    cap.position.set(x, y, 0.001 + BUTTON.h / 2);
     g.add(cap);
-    tops.push(cap);
-  });
-  g.userData.tops = tops;   // the joystick's ball and the button caps
-  return g;
+    return cap;
+  };
+  const start = button(PANEL_LAYOUT.start, startMat, 'start');
+  const back = button(PANEL_LAYOUT.back, backMat, 'back');
+  return { group: g, stick, ball, start, back };
 }
 
-export function buildCabinet({ color, marquee, cover = null, monogram = '', reducedMotion = false } = {}) {
-  const body = new THREE.MeshStandardMaterial({
-    color: toColor(color), roughness: 1, roughnessMap: satinRoughness(), metalness: 0.05,
+// Glossy moulded plastic: a hard clear skin over the colour. Emissive starts
+// off; a pressed button lights by raising emissiveIntensity.
+function glossyPlastic(color) {
+  return new THREE.MeshPhysicalMaterial({
+    color, roughness: 0.24, clearcoat: 1, clearcoatRoughness: 0.06,
+    emissive: color, emissiveIntensity: 0,
   });
-  const trim = new THREE.MeshStandardMaterial({ color: PALETTE.trim, roughness: 0.38 });
+}
+
+// howTo: { blurb, controls, isNew, cabinet } for the how-to-play card (a game
+// object will do).
+export function buildCabinet({ color, marquee, cover = null, monogram = '', reducedMotion = false, howTo = null } = {}) {
+  // Sprayed paint under a clear coat: satin base, glossy coat with a faint
+  // orange-peel dimpling that breaks up the lamp's reflection.
+  const peel = 0.35 / NORMAL_GAIN;
+  const body = new THREE.MeshPhysicalMaterial({
+    color: toColor(color), roughness: 1, roughnessMap: satinRoughness(), metalness: 0,
+    clearcoat: 0.6, clearcoatRoughness: 0.14, clearcoatNormalMap: orangePeelNormal(),
+    clearcoatNormalScale: new THREE.Vector2(peel, peel),
+  });
+  const trim = new THREE.MeshPhysicalMaterial({ color: PALETTE.trim, roughness: 0.32, clearcoat: 0.5, clearcoatRoughness: 0.2 });
   const black = new THREE.MeshStandardMaterial({ color: PALETTE.black, roughness: 0.55 });
-  const steel = new THREE.MeshStandardMaterial({ color: PALETTE.steel, roughness: 0.42, metalness: 0.75 });
-  const chrome = new THREE.MeshStandardMaterial({ color: PALETTE.chrome, roughness: 0.22, metalness: 1 });
-  const bezelMat = new THREE.MeshStandardMaterial({ color: PALETTE.bezel, roughness: 0.28 });
+  const steel = new THREE.MeshStandardMaterial({ color: PALETTE.steel, roughness: 0.34, metalness: 0.85 });
+  const chrome = new THREE.MeshStandardMaterial({ color: PALETTE.chrome, roughness: 0.1, metalness: 1 });
+  const bezelMat = new THREE.MeshPhysicalMaterial({ color: PALETTE.bezel, roughness: 0.3, clearcoat: 0.4, clearcoatRoughness: 0.12 });
   const slotMats = {
     glow: new THREE.MeshStandardMaterial({ color: PALETTE.slot, emissive: PALETTE.slot, emissiveIntensity: 1.8 }),
     slit: new THREE.MeshBasicMaterial({ color: '#120604' }),
   };
-  const plastic = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.3 });
 
   const group = new THREE.Group();
   group.name = 'cabinet';
@@ -211,18 +265,51 @@ export function buildCabinet({ color, marquee, cover = null, monogram = '', redu
 
   // Coin door.
   const door = face(DOOR_A, DOOR_B);
-  const doorParts = coinDoor(steel, chrome, slotMats);
+  const { group: doorParts, coin } = coinDoor(steel, chrome, slotMats);
   doorParts.position.y = -0.04;
   door.add(doorParts);
   group.add(door);
 
-  // Control panel: laminate overlay, joystick and two buttons.
+  // Control panel: worn laminate overlay with printed labels, the joystick,
+  // START and BACK, and the how-to-play card.
   const panel = face(PANEL_A, PANEL_B);
-  const overlay = mesh(new THREE.PlaneGeometry(INNER_W - 0.02, panel.userData.length - 0.02),
-    new THREE.MeshStandardMaterial({ map: drawPanelArt(color), roughness: 0.35 }));
+  const OW = INNER_W - 0.02, OH = panel.userData.length - 0.02;
+  const at = (x, y) => ({ u: (x + OW / 2) / OW, v: 1 - (y + OH / 2) / OH });
+  const [stx, sty] = PANEL_LAYOUT.stick, [sbx, sby] = PANEL_LAYOUT.start, [bbx, bby] = PANEL_LAYOUT.back;
+  const LABEL = 0.016 / OH;   // 16 mm type
+  const labels = [
+    { arrow: 'left', ...at(stx - 0.05, sty), size: LABEL },
+    { arrow: 'right', ...at(stx + 0.05, sty), size: LABEL },
+    { text: 'START', ...at(sbx - 0.075, sby), size: LABEL },
+    { text: 'BACK', ...at(bbx + 0.058, bby), size: LABEL },
+  ];
+  const overlay = mesh(new THREE.PlaneGeometry(OW, OH), new THREE.MeshStandardMaterial({
+    map: drawPanelArt(color, labels), roughness: 0.8, roughnessMap: laminateRoughness(),
+  }));
   overlay.position.z = 0.0008;
-  const controlSet = controls(plastic(PALETTE.red), [plastic(PALETTE.red), plastic(PALETTE.yellow)], black, chrome);
-  panel.add(overlay, controlSet);
+  const controlSet = panelControls({
+    stickMat: glossyPlastic(PALETTE.red), startMat: glossyPlastic(PALETTE.red), backMat: glossyPlastic(PALETTE.yellow),
+    black, chrome,
+  });
+  // The card runs from just right of the stick to the panel's right edge,
+  // between the buttons and the screen: the strip of panel every close shot
+  // shows (the front of the panel falls below a laptop's frame).
+  const printed = drawHowToCard({ cabinet: color, ...(howTo || {}) });
+  const cardTex = new THREE.CanvasTexture(printed.canvas);
+  cardTex.colorSpace = THREE.SRGBColorSpace;
+  cardTex.anisotropy = 8;
+  cardTex.userData = { kind: 'card', capHeightPx: printed.capHeightPx };
+  const CARD_X0 = -0.1, CARD_X1 = OW / 2 - 0.008, CARD_W = CARD_X1 - CARD_X0;
+  const CARD_H = (CARD_W * HOW_TO_CARD.h) / HOW_TO_CARD.w;
+  const card = mesh(new THREE.PlaneGeometry(CARD_W, CARD_H), new THREE.MeshPhysicalMaterial({
+    map: cardTex, roughness: 0.6, clearcoat: 0.35, clearcoatRoughness: 0.15,
+    polygonOffset: true, polygonOffsetFactor: -2,
+  }), false);
+  card.name = 'how-to-play';
+  card.receiveShadow = true;
+  card.position.set((CARD_X0 + CARD_X1) / 2, OH / 2 - 0.004 - CARD_H / 2, 0.0012);
+  card.raycast = () => {};
+  panel.add(overlay, controlSet.group, card);
   group.add(panel);
 
   // Screen: bezel with a hole, the bulged CRT glass and its halo.
@@ -242,6 +329,16 @@ export function buildCabinet({ color, marquee, cover = null, monogram = '', redu
   glass.computeVertexNormals();
   const screen = new THREE.Mesh(glass, crt);
   screen.name = 'screen';
+  // The tube's front glass: reflections only (black, added on top), so the
+  // room shows in it at a glancing angle without greying the picture.
+  const reflection = new THREE.Mesh(glass, new THREE.MeshPhysicalMaterial({
+    color: 0x000000, roughness: 0.05, metalness: 0, envMapIntensity: 0.8,
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -1,
+  }));
+  reflection.name = 'screen-glass';
+  reflection.raycast = () => {};
+  screen.add(reflection);
   const haloSize = { w: SCREEN.w + 0.1, h: SCREEN.h + 0.1 };
   const halo = new THREE.Mesh(new THREE.PlaneGeometry(haloSize.w, haloSize.h),
     createHaloMaterial(map, SCREEN, haloSize));
@@ -250,7 +347,8 @@ export function buildCabinet({ color, marquee, cover = null, monogram = '', redu
   screenFace.add(bezel, screen, halo);
   group.add(screenFace);
 
-  // Marquee: lit panel in a black frame under the hood.
+  // Marquee: lit panel in a black frame under the hood. It reflects little of
+  // the room, so the title keeps its contrast.
   const marqFace = face(MARQ_A, MARQ_B);
   const ML = marqFace.userData.length;
   const MW = INNER_W - 0.02, MH = MW / 4;
@@ -259,6 +357,7 @@ export function buildCabinet({ color, marquee, cover = null, monogram = '', redu
   const marqTex = drawMarquee(marquee, color);
   const marqMat = new THREE.MeshStandardMaterial({
     map: marqTex, emissive: '#ffffff', emissiveMap: marqTex, emissiveIntensity: 1.35, roughness: 0.4,
+    envMapIntensity: 0.3,
   });
   const marq = new THREE.Mesh(new THREE.PlaneGeometry(MW, MH), marqMat);
   marq.name = 'marquee';
@@ -270,11 +369,24 @@ export function buildCabinet({ color, marquee, cover = null, monogram = '', redu
   const screenCenter = screen.localToWorld(new THREE.Vector3());
   group.worldToLocal(screenCenter);
 
+  // The controls Task 2 picks and moves: each its own object with an action.
+  // A hit on a part (the ball, a coin housing) finds its control by walking up
+  // the parents.
+  screen.userData.action = 'play';
+  controlSet.start.userData.action = 'play';
+  controlSet.back.userData.action = 'back';
+  controlSet.stick.userData.action = 'stick';
+  coin.userData.action = 'play';
+  coin.userData.glow = slotMats.glow;
+
   const base = { marquee: marqMat.emissiveIntensity, slot: slotMats.glow.emissiveIntensity };
   group.userData = {
     screen,
     marquee: marq,
-    controls: controlSet.userData.tops,
+    card,
+    controls: { start: controlSet.start, back: controlSet.back, stick: controlSet.stick, coin, screen },
+    // The joystick's ball and the button caps: what the close shot keeps in frame.
+    framePoints: [controlSet.ball, controlSet.start, controlSet.back],
     screenCenter,
     screenSize: { ...SCREEN },
     setPower(p) {

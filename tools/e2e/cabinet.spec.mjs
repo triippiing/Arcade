@@ -75,3 +75,43 @@ test('renders without WebGL errors', async ({ page }) => {
   await page.screenshot({ path: 'test-results/cabinet-screen.png' });
   expect(errors).toEqual([]);
 });
+
+const HOW_TO = {
+  isNew: true,
+  blurb: "Build IBM's FlashCore Module 5 brick by brick: 12 doors, one each weekday from 9 to 24 December, each with new pieces and a fact about the real drive.",
+  controls: 'Drag pieces from the tray onto their outlines. Drag to turn the model, scroll or pinch to zoom.',
+};
+
+// Task 2 picks and animates these: each its own object with an action.
+test('cabinet has all five controls with the right actions', async ({ page }) => {
+  await open(page);
+  const s = await page.evaluate((h) => window.build({ howTo: h }), HOW_TO);
+  expect(s.controls).toEqual({
+    start: { isObject3D: true, action: 'play', inCabinet: true },
+    back: { isObject3D: true, action: 'back', inCabinet: true },
+    stick: { isObject3D: true, action: 'stick', inCabinet: true },
+    coin: { isObject3D: true, action: 'play', inCabinet: true },
+    screen: { isObject3D: true, action: 'play', inCabinet: true },
+  });
+  expect(s.distinctControls).toBe(5);
+});
+
+test('how-to-play card for a game with blurb, controls and New badge', async ({ page }) => {
+  await open(page);
+  const card = await page.evaluate((h) => window.howToCard(h), HOW_TO);
+  expect(card.isCanvas).toBe(true);
+  expect(card.w).toBeLessThanOrEqual(1024);
+  expect(card.h).toBeLessThanOrEqual(1024);
+  expect(card.capHeightPx).toBeGreaterThan(0);
+  expect(card.badge).toBe(true);
+  expect(card.blurbLines.length).toBeGreaterThan(0);
+  expect(card.controlsLines.length).toBeGreaterThan(0);
+  // Every word of the blurb and the controls line is printed.
+  expect(card.blurbLines.join(' ')).toBe(HOW_TO.blurb);
+  expect(card.controlsLines.join(' ')).toBe(HOW_TO.controls);
+  const s = await page.evaluate((h) => window.build({ howTo: h }), HOW_TO);
+  expect(s.card).toEqual({ isMesh: true, isCanvas: true, size: [card.w, card.h] });
+  // No badge for a game that is not new.
+  const old = await page.evaluate((h) => window.howToCard({ ...h, isNew: false }), HOW_TO);
+  expect(old.badge).toBe(false);
+});

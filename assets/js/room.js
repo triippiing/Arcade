@@ -3,9 +3,17 @@
 // dark ceiling, three neon signs on the wall and the STEP UP mat. Owns the
 // room's air too: exponential fog that thins as the camera pulls back, so a
 // portrait pull-back does not fog the ring. Builds once; update() runs per
-// frame. Signs and tubes carry no lights of their own.
+// frame. Signs and tubes carry no lights of their own: their glow on the
+// wall is painted (glow.js). The room grounds the ring too: each cabinet
+// sits on a contact shadow with its screen's colour painted on the floor in
+// front, and three live CRT lights follow the front cabinet and its two
+// neighbours. Pink and cyan rim lights, hanging haze, ground mist and dust in
+// the lamp beam make the air; under reduced motion the air stays put.
 import * as THREE from 'three';
-import { fogDensity, roomLayout } from './room-layout.js';
+import { CABINET } from './cabinet.js';
+import { crtLightFade, screenPower } from './carousel-state.js';
+import { bandSpill, contactShadow, floorGlow, wallSpill } from './glow.js';
+import { QUIET, fogDensity, inQuietZone, roomLayout } from './room-layout.js';
 import { seeded } from './rng.js';
 
 const AIR = '#0d0812';         // fog and background
@@ -14,6 +22,17 @@ const CARPET_TILE = 1.4;       // metres a carpet tile spans
 const CARPET_SEED = 1983;
 const NEON = ['#ff3fa4', '#2ee6ff', '#ffe23a', '#8b5cff', '#3dff8a'];
 const MAT = { w: 0.9, h: 0.45, y: 0.003 };   // STEP UP mat: dark rubber just under the decal
+const AIR_SEED = 1985;
+// Live CRT light (the spike's): just below and in front of the screen.
+const CRT_LIGHT = { intensity: 1.8, distance: 2.4, decay: 1.6, drop: 0.15, forward: 0.55 };
+const SCREEN_TINT = '#bcd4ff';  // a CRT's light is bluer than its picture
+// Rim lights behind the ring: pink from the left, cyan from the right.
+const RIM = [['#ff4fb0', -1], ['#3fd8ff', 1]];
+const RIM_LIGHT = { intensity: 7, distance: 10, decay: 1.3, out: 1.8, y: 2.3, z: -0.6 };
+// Hanging haze: [x, y, z, w, h] round the back of the ring (half the spike's cards).
+const HAZE = { colour: '#6a3a8a', opacity: 0.1, cards: [[0, 2.6, -9, 14, 5], [-5.5, 1.5, -4.5, 9, 4], [5.5, 1.5, -4.5, 9, 4]] };
+const MIST = { colour: '#3a2448', y: 0.12, opacity: 0.32, scale: 5 };
+const DUST = { count: 260, colour: '#ffe6c4' };
 
 function canvasTex(size, draw, anisotropy) {
   const c = document.createElement('canvas');
@@ -113,7 +132,148 @@ function neonSign(text, colour, w, h, anisotropy) {
   }));
 }
 
-export function buildRoom({ scene, renderer, radius, floor }) {
+// Average colour of a cabinet's picture, tinted toward a CRT's blue; the
+// cabinet colour where the picture cannot be read.
+function coverColour(cab, fallback) {
+  const img = cab.userData.screen.material.uniforms?.uMap?.value?.image;
+  try {
+    const c = document.createElement('canvas');
+    c.width = c.height = 1;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(img, 0, 0, 1, 1);
+    const [r, gg, b] = g.getImageData(0, 0, 1, 1).data;
+    return new THREE.Color(r / 255, gg / 255, b / 255).lerp(new THREE.Color(SCREEN_TINT), 0.35);
+  } catch {
+    return fallback.clone().lerp(new THREE.Color(SCREEN_TINT), 0.5);
+  }
+}
+
+// Tileable value-noise fbm, 0..1, for the mist.
+function noiseTexture(rnd) {
+  const n = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = n;
+  const g = c.getContext('2d');
+  const grids = [4, 8, 16, 32].map((cells) => ({ cells, v: Array.from({ length: cells * cells }, rnd) }));
+  const img = g.createImageData(n, n);
+  const sm = (t) => t * t * (3 - 2 * t);
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      let s = 0, amp = 0.55, tot = 0;
+      for (const { cells, v } of grids) {
+        const fx = (x / n) * cells, fy = (y / n) * cells;
+        const x0 = Math.floor(fx), y0 = Math.floor(fy), tx = sm(fx - x0), ty = sm(fy - y0);
+        const at = (i, j) => v[((j % cells) * cells) + (i % cells)];
+        const a = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * tx;
+        const b = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * tx;
+        s += (a + (b - a) * ty) * amp; tot += amp; amp *= 0.5;
+      }
+      const k = Math.round((s / tot) * 255), o = (y * n + x) * 4;
+      img.data[o] = img.data[o + 1] = img.data[o + 2] = k;
+      img.data[o + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+// Ground mist: one drifting noise sheet just above the carpet, a ring from
+// inside the turntable out to the wall (no fragments past either).
+const MIST_VERT = 'varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }';
+const MIST_FRAG = /* glsl */`
+  uniform sampler2D uTex; uniform float uTime; uniform vec3 uColor; uniform float uOpacity; uniform float uScale; uniform float uInner;
+  varying vec3 vW;
+  void main() {
+    vec2 p = vW.xz / uScale;
+    float a = texture2D(uTex, p + vec2(uTime * 0.011, uTime * 0.006)).r;
+    float b = texture2D(uTex, p * 1.9 - vec2(uTime * 0.007, -uTime * 0.013)).r;
+    float n = smoothstep(0.38, 0.82, a * 0.6 + b * 0.55);
+    float fade = smoothstep(uInner, uInner + 3.0, length(vW.xz));
+    gl_FragColor = vec4(uColor, n * uOpacity * fade);
+  }
+`;
+function mist(rnd, inner, outer) {
+  const m = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 96, 2), new THREE.ShaderMaterial({
+    uniforms: {
+      uTex: { value: noiseTexture(rnd) }, uTime: { value: 0 }, uColor: { value: new THREE.Color(MIST.colour) },
+      uOpacity: { value: MIST.opacity }, uScale: { value: MIST.scale }, uInner: { value: inner },
+    },
+    vertexShader: MIST_VERT, fragmentShader: MIST_FRAG, transparent: true, depthWrite: false,
+  }));
+  m.name = 'mist';
+  m.rotation.x = -Math.PI / 2;
+  m.position.y = MIST.y;
+  m.renderOrder = 2;
+  return m;
+}
+
+// Hanging haze: big soft camera-facing cards behind the ring, drifting slowly.
+function hazeCards(rnd) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+  grd.addColorStop(0, 'rgba(255,255,255,1)');
+  grd.addColorStop(0.5, 'rgba(255,255,255,0.35)');
+  grd.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 256, 256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const haze = new THREE.Group();
+  haze.name = 'haze';
+  for (const [x, y, z, w, h] of HAZE.cards) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: tex, color: HAZE.colour, transparent: true, opacity: HAZE.opacity, depthWrite: false, fog: false,
+    }));
+    s.position.set(x, y, z);
+    s.scale.set(w, h, 1);
+    s.userData.base = s.position.clone();
+    s.userData.phase = rnd() * 10;
+    s.raycast = () => {};
+    haze.add(s);
+  }
+  return haze;
+}
+
+// Slow-turning dust in the lamp beam, fading out within 1.6 to 3.2 m of the
+// camera so it never specks the screen up close.
+function dust(rnd, lampPos, footZ) {
+  const pos = new Float32Array(DUST.count * 3);
+  for (let k = 0; k < DUST.count; k++) {
+    const t = rnd();
+    const r = Math.sqrt(rnd()) * (0.15 + 1.2 * t);
+    const a = rnd() * Math.PI * 2;
+    pos[k * 3] = r * Math.cos(a);
+    pos[k * 3 + 1] = lampPos.y * (1 - t);
+    pos[k * 3 + 2] = (footZ - lampPos.z) * t + r * Math.sin(a);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const pts = new THREE.Points(geo, new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: new THREE.Color(DUST.colour) }, uScale: { value: 800 } },
+    vertexShader: 'uniform float uScale; varying float vA; void main(){ vec4 mv = modelViewMatrix * vec4(position,1.0); float d = -mv.z; gl_PointSize = max(1.0, 0.012 * uScale / d); vA = smoothstep(1.6, 3.2, d); gl_Position = projectionMatrix * mv; }',
+    fragmentShader: 'uniform vec3 uColor; varying float vA; void main(){ float r = length(gl_PointCoord - 0.5) * 2.0; float a = (1.0 - smoothstep(0.3, 1.0, r)) * vA * 0.6; gl_FragColor = vec4(uColor * a, 1.0); }',
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+  }));
+  pts.name = 'dust';
+  pts.position.set(0, 0, lampPos.z);
+  pts.raycast = () => {};
+  return pts;
+}
+
+// Lift a wall patch spanning angles [a0, a1] and heights [y0, y1] clear of
+// the quiet zone: where it would reach into the strip, its bottom moves up
+// to the strip's top.
+function clearOfQuiet(a0, a1, y0, y1) {
+  const crosses = inQuietZone(a0) || inQuietZone(a1) || (a0 < Math.PI && a1 > Math.PI);
+  if (crosses && y0 < QUIET.high && y1 > QUIET.low) y0 = Math.min(y1, QUIET.high + 0.02);
+  return [y0, y1];
+}
+
+export function buildRoom({ scene, renderer, radius, floor, cabinets = [], colors = [], lampPos, reducedMotion = false }) {
   const layout = roomLayout(radius);
   const R = layout.wall;
   const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
@@ -145,12 +305,24 @@ export function buildRoom({ scene, renderer, radius, floor }) {
   ceiling.rotation.x = Math.PI / 2;
   ceiling.position.y = WALL_H;
   group.add(wall, tube(R, 2.55, '#ff3fa4', 0.022), tube(R, 0.12, '#2ee6ff', 0.015), ceiling);
+  // The tubes' glow on the wall. The cyan one stays under the quiet zone's
+  // floor (0.3 m), so it needs no gap behind the front cabinet.
+  group.add(bandSpill('#ff3fa4', R - 0.04, 2.55, 0.8, 0.22), bandSpill('#2ee6ff', R - 0.04, 0.14, 0.28, 0.3));
 
   for (const { text, colour, angle, y, w, h } of layout.signs) {
     const sign = neonSign(text, colour, w, h, anisotropy);
     sign.position.set((R - 0.15) * Math.sin(angle), y, (R - 0.15) * Math.cos(angle));
     sign.lookAt(0, y, 0);
     group.add(sign);
+    // Its glow on the wall behind, kept out of the quiet zone.
+    const sw = w * 1.35, half = sw / 2 / (R - 0.05);
+    const [y0, y1] = clearOfQuiet(angle - half, angle + half, y - h * 0.8, y + h * 0.8);
+    const spill = wallSpill(colour, sw, y1 - y0, 0.25, { bend: R - 0.05 });
+    const sy = (y0 + y1) / 2;
+    spill.position.set((R - 0.05) * Math.sin(angle), sy, (R - 0.05) * Math.cos(angle));
+    spill.lookAt(0, sy, 0);
+    spill.name = `wall-spill-${text.toLowerCase().replace(/\s+/g, '-')}`;
+    group.add(spill);
   }
 
   // STEP UP sits on a plain dark rubber mat, so the confetti does not fight it.
@@ -164,15 +336,86 @@ export function buildRoom({ scene, renderer, radius, floor }) {
   mat.receiveShadow = true;
   group.add(mat);
 
+  // Grounding: each cabinet on a soft contact shadow, with its picture's
+  // colour painted on the floor in front (brighter as the CRT is).
+  const tints = cabinets.map((cab, i) => coverColour(cab, colors[i] ?? new THREE.Color('#888888')));
+  const glows = cabinets.map((cab, i) => {
+    const shadow = contactShadow(CABINET.width, CABINET.depth);
+    shadow.position.z = -0.05;
+    const glow = floorGlow(tints[i], 1.1, 1.0, 0.35);
+    glow.position.z = 0.75;
+    cab.add(shadow, glow);
+    return glow;
+  });
+  const glowBase = tints.map((c) => c.clone().multiplyScalar(0.35));
+
+  // Three live CRT lights, handed round the front cabinet and its neighbours.
+  const crtAt = cabinets[0]?.userData.screenCenter ?? new THREE.Vector3(0, 1.23, 0.13);
+  const crtOffset = new THREE.Vector3(crtAt.x, crtAt.y - CRT_LIGHT.drop, crtAt.z + CRT_LIGHT.forward);
+  const crt = [0, 1, 2].map(() => {
+    const l = new THREE.PointLight('#ffffff', 0, CRT_LIGHT.distance, CRT_LIGHT.decay);
+    l.name = 'crt-light';
+    group.add(l);
+    return l;
+  });
+  const rim = RIM.map(([colour, side]) => {
+    const l = new THREE.PointLight(colour, RIM_LIGHT.intensity, RIM_LIGHT.distance, RIM_LIGHT.decay);
+    l.name = 'rim-light';
+    l.position.set(side * (radius + RIM_LIGHT.out), RIM_LIGHT.y, RIM_LIGHT.z);
+    group.add(l);
+    return l;
+  });
+
+  // The air: hanging haze, ground mist and dust in the lamp beam.
+  const rnd = seeded(AIR_SEED);
+  const haze = hazeCards(rnd);
+  const ground = mist(rnd, radius * 0.6, R);
+  const motes = lampPos ? dust(rnd, lampPos, radius + 0.05) : null;
+  group.add(haze, ground);
+  if (motes) group.add(motes);
+  function drift(t) {
+    for (const s of haze.children) {
+      const { base, phase } = s.userData;
+      s.position.x = base.x + Math.sin(t * 0.05 + phase) * 0.6;
+      s.position.y = base.y + Math.sin(t * 0.07 + phase) * 0.15;
+    }
+    ground.material.uniforms.uTime.value = t;
+    if (motes) motes.rotation.y = t * 0.03;
+  }
+  drift(0);
+
   scene.add(group);
 
+  const count = cabinets.length;
+  const ringDistance = (i, front) => {
+    const d = Math.abs(i - front) % count;
+    return Math.min(d, count - d);
+  };
+  const size = new THREE.Vector2();
   return {
     group,
-    lights: { rim: [], crt: [] },
+    lights: { rim, crt },
     // ctx: reach (camera's distance from the ring's axis), blend (0 ring shot,
     // 1 close shot), front (which cabinet is at the front, continuous).
-    update(now, { reach }) {
+    update(now, { reach, front = 0 }) {
       scene.fog.density = fogDensity(reach);
+      // Under reduced motion the air holds still (its clock stays at 0).
+      if (!reducedMotion) drift(now / 1000);
+      if (motes) motes.material.uniforms.uScale.value = renderer.getDrawingBufferSize(size).y;
+      if (!count) return;
+      glows.forEach((g, i) => g.material.color.copy(glowBase[i]).multiplyScalar(screenPower(ringDistance(i, front))));
+      // round(front) and its two neighbours, each once (a ring of 1 or 2 has fewer).
+      const r = Math.round(front);
+      const near = [...new Set([r - 1, r, r + 1].map((i) => ((i % count) + count) % count))];
+      crt.forEach((l, k) => {
+        const i = near[k];
+        if (i === undefined) { l.intensity = 0; return; }
+        const cab = cabinets[i];
+        cab.updateWorldMatrix(true, false);
+        l.position.copy(crtOffset).applyMatrix4(cab.matrixWorld);
+        l.color.copy(tints[i]);
+        l.intensity = CRT_LIGHT.intensity * crtLightFade(ringDistance(i, front));
+      });
     },
   };
 }

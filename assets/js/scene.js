@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { CABINET, buildCabinet } from './cabinet.js';
 import { floorRoughness, loadCover, stepUpTexture, toColor } from './textures.js';
 import { buildRoom } from './room.js';
-import { ATTRACT, attractAt, nextAttractSwitch, retimeAttract, ringAngle, ringRadius } from './carousel-state.js';
+import { ATTRACT, attractAt, nextAttractSwitch, retimeAttract, ringAngle, ringRadius, screenPower } from './carousel-state.js';
 
 const WARM = new THREE.Color('#ffe7cc');
 const LAMP_Y = 3.35;          // lamp mouth height
@@ -633,7 +633,7 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     cabinets.forEach((cab, i) => {
       let d = Math.abs(i - front) % count;
       d = Math.min(d, count - d);
-      const power = d <= 1 ? lerp(1, 0.6, d) : d <= 2 ? lerp(0.6, 0.35, d - 1) : 0.35;
+      const power = screenPower(d);
       cab.userData.setPower(power);
       cab.userData.screen.material.uniforms.uFocus.value = camAnim.blend * Math.max(0, 1 - d);
       const a = attractAt(i, t, { reducedMotion, forced: forcedPage, pages: cab.userData.attract.howtoPages, clock: clocks[i] });

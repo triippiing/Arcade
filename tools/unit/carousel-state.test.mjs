@@ -124,3 +124,18 @@ test('attract mode: close-shot timing holds how-to pages longer, without a jump'
   const c = S.retimeAttract(0, cover + 2.5, 1, ring, closeHowto);
   assert.ok(Math.abs(S.nextAttractSwitch(cover + 2.5, 1, [1], [c]) - closeHowto / 2) < 1e-9);
 });
+
+test('screenPower: full at the front, 0.6 a cabinet off, 0.35 from two on', () => {
+  assert.equal(S.screenPower(0), 1);
+  assert.equal(S.screenPower(1), 0.6);
+  assert.equal(S.screenPower(2), 0.35);
+  assert.equal(S.screenPower(3.4), 0.35);
+  assert.ok(Math.abs(S.screenPower(0.5) - 0.8) < 1e-9);
+});
+
+test('crtLightFade follows screenPower and is dark at the hand-over', () => {
+  assert.equal(S.crtLightFade(0), 1);
+  assert.equal(S.crtLightFade(1.5), 0);
+  assert.equal(S.crtLightFade(2), 0);
+  assert.ok(S.crtLightFade(1) > 0 && S.crtLightFade(1) < S.crtLightFade(0.5));
+});

@@ -38,6 +38,17 @@ export function ringRadius(count) {
   return Math.max(MIN_RADIUS, chord);
 }
 
+// How bright a CRT burns at ring distance d (in cabinets) from the front:
+// full at the front, 0.6 one off, 0.35 from two off on.
+const mix = (a, b, t) => a + (b - a) * t;
+export const screenPower = (d) => (d <= 1 ? mix(1, 0.6, d) : d <= 2 ? mix(0.6, 0.35, d - 1) : 0.35);
+
+// A live CRT light's share of its full intensity at ring distance d: the same
+// curve, dark from d = 1.5 on, where a turn hands the light to the cabinet on
+// the other side, so the hand-over does not pop.
+const HANDOVER = screenPower(1.5);
+export const crtLightFade = (d) => Math.max(0, (screenPower(d) - HANDOVER) / (1 - HANDOVER));
+
 // Attract mode: each CRT shows the game's picture for `cover` seconds, then
 // each of its HOW TO PLAY pages (one or two) for `howto` seconds, cabinet i
 // running `phase` seconds ahead of cabinet i - 1. Stepped up, the front

@@ -408,3 +408,98 @@ test('portrait ring shot does not fog the front cabinet', async ({ page }) => {
   }
   expect(marquee[360]).toBeGreaterThanOrEqual(0.9 * marquee[1280]);
 });
+
+// Grounding (Task 3): the room's live lights stay in budget, the three CRT
+// lights follow the front, and nothing in the air moves under reduced motion.
+test('live lights stay in budget', async ({ page }) => {
+  const errors = await open(page, '?reduced=1');
+  const lights = await page.evaluate(() => {
+    const { scene, room } = window.scene.debug;
+    const mine = new Set([...room.lights.rim, ...room.lights.crt]);
+    const points = [];
+    scene.traverse((o) => { if (o.isPointLight) points.push(o); });
+    return { points: points.length, stray: points.filter((p) => !mine.has(p)).length, rim: room.lights.rim.length, crt: room.lights.crt.length };
+  });
+  expect(lights.points).toBeLessThanOrEqual(5);
+  expect(lights.stray).toBe(0);
+  expect(lights.rim).toBe(2);
+  expect(lights.crt).toBeGreaterThan(0);
+  expect(lights.crt).toBeLessThanOrEqual(3);
+  expect(errors).toEqual([]);
+});
+
+test('crt lights follow the front', async ({ page }) => {
+  await open(page, '?reduced=1');
+  await page.evaluate(() => window.scene.show({ step: 2, index: 2, shot: 'ring' }));
+  await page.evaluate(() => window.frame());
+  const near = await page.evaluate(() => {
+    const { room, cabinets, scene } = window.scene.debug;
+    scene.updateMatrixWorld(true);
+    const screens = cabinets.map((c) => c.userData.screen.getWorldPosition(c.position.clone()));
+    return room.lights.crt.map((l) => {
+      const p = l.getWorldPosition(l.position.clone());
+      const d = screens.map((s) => s.distanceTo(p));
+      const i = d.indexOf(Math.min(...d));
+      return { i, d: d[i], on: l.intensity > 0 };
+    });
+  });
+  expect(near.length).toBe(3);
+  for (const n of near) {
+    expect([1, 2, 3]).toContain(n.i);
+    expect(n.d).toBeLessThanOrEqual(1.5);
+  }
+  expect(new Set(near.map((n) => n.i))).toEqual(new Set([1, 2, 3]));
+  // The front cabinet's light is lit.
+  expect(near.find((n) => n.i === 2).on).toBe(true);
+});
+
+test('reduced motion keeps the haze still', async ({ page }) => {
+  await open(page, '?reduced=1');
+  const air = () => page.evaluate(() => {
+    const { scene } = window.scene.debug;
+    const mist = scene.getObjectByName('mist');
+    const haze = scene.getObjectByName('haze');
+    const dust = scene.getObjectByName('dust');
+    return {
+      mist: mist?.material.uniforms.uTime.value ?? null,
+      haze: haze ? haze.children.map((s) => s.position.toArray().join()).join(';') : null,
+      dust: dust ? dust.rotation.y : null,
+    };
+  });
+  const a = await air();
+  expect(a.mist).not.toBeNull();
+  expect(a.haze).not.toBeNull();
+  expect(a.dust).not.toBeNull();
+  await page.waitForTimeout(1000);
+  // Force a render, so a moving clock would show.
+  await page.evaluate(() => window.scene.show({ step: 0, index: 0, shot: 'ring' }));
+  await page.evaluate(() => window.frame());
+  await page.evaluate(() => window.frame());
+  expect(await air()).toEqual(a);
+});
+
+// The strip behind the front cabinet stays clear: no wall spill reaches into
+// the quiet zone (+-0.2 rad round PI, 0.3 to 1.8 m up).
+test('wall spill stays out of the quiet zone', async ({ page }) => {
+  await open(page, '?reduced=1');
+  const spills = await page.evaluate(async () => {
+    const THREE = await import('three');
+    const { inQuietZone, QUIET } = await import('../../assets/js/room-layout.js');
+    const { scene } = window.scene.debug;
+    scene.updateMatrixWorld(true);
+    const out = [];
+    scene.traverse((o) => {
+      if (!o.name.startsWith('wall-spill')) return;
+      const pos = o.geometry.attributes.position, v = new THREE.Vector3();
+      let bad = 0;
+      for (let k = 0; k < pos.count; k++) {
+        v.fromBufferAttribute(pos, k).applyMatrix4(o.matrixWorld);
+        if (inQuietZone(Math.atan2(v.x, v.z)) && v.y > QUIET.low && v.y < QUIET.high) bad++;
+      }
+      out.push({ name: o.name, bad });
+    });
+    return out;
+  });
+  expect(spills.length).toBeGreaterThanOrEqual(5);
+  for (const s of spills) expect(s.bad, s.name).toBe(0);
+});

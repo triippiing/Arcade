@@ -34,7 +34,7 @@ const PROPS = [
   ['rollLane', 0.615, 1.55, { hue: 190 }],
   ['rollLane', 0.7, 1.55, { hue: 50 }],
   ['pinball', 0.93, 0.85, { title: 'NEON NIGHTS', hue: 20 }],
-  ['pinball', 1.04, 0.85, { title: 'ROBO RALLY', hue: 140 }],
+  ['pinball', 1.04, 0.85, { title: 'CIRCUIT STORM', hue: 140 }],
   ['upright', 1.3, 0.5, { hue: 0.47 }],
   ['upright', 1.4, 0.5, { hue: 0.02 }],
 ];

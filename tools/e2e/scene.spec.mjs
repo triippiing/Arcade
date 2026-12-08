@@ -359,3 +359,52 @@ test('close shot holds the front how-to pages longer', async ({ page }) => {
   await page.evaluate(() => window.scene.show({ step: 2, index: 2, shot: 'ring' }));
   expect(new Set(await clocks())).toEqual(new Set([5]));
 });
+
+// The arcade room round the ring (Task 2): the shell is built, the fog is
+// exponential and camera-relative, and STEP UP sits on its own dark mat.
+test('room is built', async ({ page }) => {
+  const errors = await open(page, '?reduced=1');
+  const room = await page.evaluate(() => {
+    const { room, scene } = window.scene.debug;
+    const decal = scene.getObjectByName('step-up');
+    const mat = scene.getObjectByName('step-up-mat');
+    scene.updateMatrixWorld(true);
+    const at = (o) => o && o.getWorldPosition(o.position.clone()).toArray();
+    return {
+      children: room?.group?.children.length ?? 0,
+      inScene: room?.group?.parent === scene,
+      exp2: !!scene.fog?.isFogExp2,
+      mat: mat?.isMesh ? at(mat) : null,
+      decal: at(decal),
+    };
+  });
+  expect(room.children).toBeGreaterThan(0);
+  expect(room.inScene).toBe(true);
+  expect(room.exp2).toBe(true);
+  expect(room.mat).not.toBeNull();
+  expect(Math.abs(room.mat[0] - room.decal[0])).toBeLessThan(0.01);
+  expect(Math.abs(room.mat[2] - room.decal[2])).toBeLessThan(0.01);
+  expect(room.mat[1]).toBeLessThan(room.decal[1]);
+  expect(errors).toEqual([]);
+});
+
+// Fog follows the camera: the portrait ring shot pulls back further, but the
+// front marquee must not lose more than a tenth of its landscape contrast
+// against the fog. Measured as the marquee's mean over the fog colour
+// (marqueeOverFog): pictureContrast's title-stroke ratio falls with the
+// marquee's size alone, fog or none, in a phone's ring shot.
+test('portrait ring shot does not fog the front cabinet', async ({ page }) => {
+  await open(page, '?reduced=1');
+  const marquee = {};
+  for (const [w, h] of [[1280, 800], [360, 740]]) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.evaluate(() => {
+      window.scene.resize();
+      window.scene.debug.setAttract('cover');
+      window.scene.show({ step: 0, index: 0, shot: 'ring' });
+    });
+    await page.evaluate(() => window.frame());
+    marquee[w] = await page.evaluate(() => window.marqueeOverFog(0));
+  }
+  expect(marquee[360]).toBeGreaterThanOrEqual(0.9 * marquee[1280]);
+});

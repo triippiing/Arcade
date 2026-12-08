@@ -211,6 +211,23 @@ window.pictureContrast = (i) => {
   };
 };
 
+// How far cabinet i's marquee stands out of the room's air: the mean
+// luminance of its middle (90% x 80%) against the fog colour's, as a
+// WCAG-style contrast ratio. A mean, so it holds at any size the marquee is
+// drawn (the title strokes blur together in a small ring shot); fog pulls it
+// towards 1.
+window.marqueeOverFog = (i) => {
+  const { img, k } = grab();
+  const m = window.scene.debug.cabinets[i].userData.marquee;
+  const { width: mw, height: mh } = m.geometry.parameters;
+  const corners = [[-1, -1], [1, 1]].map(([sx, sy]) => toCanvas(m, sx * mw * 0.45, sy * mh * 0.4));
+  const xs = corners.map((c) => c.x * k), ys = corners.map((c) => c.y * k);
+  const marq = boxLums(img, Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys));
+  const c = window.scene.debug.scene.fog.color;
+  const fog = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+  return (mean(marq) + 0.05) / (fog + 0.05);
+};
+
 // Cabinet i's CRT as drawn now: which picture it shows and, for a HOW TO
 // PLAY page, the cap height in CSS pixels of its smallest-looking body text.
 // The CRT shader's barrel (crt.js barrel(), k from uFocus) shrinks the

@@ -41,13 +41,15 @@ test.describe('@capture', () => {
         await page.screenshot({ path: join(OUT, `arcade-ring-${size}-${name}.png`) });
         await click(page, '#stepup');
         await settle(page);
+        await page.evaluate(() => window.__arcade.debug.setAttract('cover'));
+        await page.waitForTimeout(900);
         await page.screenshot({ path: join(OUT, `arcade-close-${size}-${name}.png`) });
         if (size === 'desktop' && name === 'fcm5') {
           await page.evaluate(() => window.__arcade.debug.setAttract('howto', 0));
           await page.waitForTimeout(1200);
           await page.screenshot({ path: join(OUT, 'arcade-howto-desktop-fcm5.png') });
-          await page.evaluate(() => window.__arcade.debug.setAttract(null));
         }
+        await page.evaluate(() => window.__arcade.debug.setAttract(null));
         await click(page, '#back');
         await settle(page);
       }
@@ -65,7 +67,7 @@ test.describe('@capture', () => {
     // A real navigation would leave the page (an aborted one shows an error
     // page), so the launch timer is swallowed: the press shows, the page stays,
     // and pageshow re-arms the controls the way a back-navigation would.
-    await page.route('**/games/**', (r) => r.abort());
+    await page.route('**/games/**', (r) => (r.request().isNavigationRequest() ? r.abort() : r.continue()));
     await page.addInitScript(() => {
       const st = window.setTimeout.bind(window);
       window.setTimeout = (fn, ms, ...a) => {
@@ -94,7 +96,7 @@ test.describe('@capture', () => {
       const p = await point(part, dx);
       await page.mouse.move(p.x, p.y, { steps: 2 });
       await wait(250);
-      await page.mouse.down(); await wait(220); await page.mouse.up();
+      await page.mouse.down(); await wait(280); await page.mouse.up();
     };
     const drag = async (from, to) => {
       await page.mouse.move(from, 700);

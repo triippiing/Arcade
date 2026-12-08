@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Regenerate the games grid inside index.html.
 
-Scans games/<slug>/index.html, reads each game's <head> metadata, and rewrites
-only the region between the generated markers in index.html. Pure standard
-library: runs on macOS default python3 and on ubuntu-latest.
+Scans games/<slug>/index.html, reads each game's <head> metadata and its
+optional games/<slug>/arcade.json (cabinet colour, marquee text), and rewrites
+only the region between the generated markers in index.html. Each game becomes
+an <li class="game"> carrying data-* attributes that the home page's three.js
+carousel reads. Pure standard library: runs on macOS default python3 and on ubuntu-latest.
 """
 from __future__ import annotations
 
 import html
+import json
 import re
 import sys
 from dataclasses import dataclass
@@ -55,6 +58,8 @@ class Game:
     accent: str
     controls: str
     cover: str | None
+    cabinet: str
+    marquee: str
 
 
 def esc(value: str) -> str:
@@ -83,6 +88,43 @@ def find_cover(game_dir: Path) -> str | None:
         if (game_dir / name).is_file():
             return name
     return None
+
+
+def load_arcade_json(game_dir: Path) -> tuple[dict, list[str]]:
+    """Read the optional games/<slug>/arcade.json.
+
+    Returns ({"cabinet": str|None, "marquee": str|None}, errors). Only those two
+    keys matter; anything else is ignored.
+    """
+    result: dict = {"cabinet": None, "marquee": None}
+    path = game_dir / "arcade.json"
+    if not path.is_file():
+        return result, []
+    try:
+        rel = path.relative_to(ROOT).as_posix()
+    except ValueError:
+        rel = path.as_posix()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, OSError) as exc:
+        return result, [f"{rel}: cannot read arcade.json: {exc}"]
+    if not isinstance(data, dict):
+        return result, [f"{rel}: arcade.json must be a JSON object"]
+
+    errors: list[str] = []
+    cabinet = data.get("cabinet")
+    if cabinet is not None:
+        if isinstance(cabinet, str) and HEX_RE.match(cabinet):
+            result["cabinet"] = cabinet
+        else:
+            errors.append(f"{rel}: arcade.json cabinet is not a hex colour: {cabinet!r}")
+    marquee = data.get("marquee")
+    if marquee is not None:
+        if isinstance(marquee, str) and marquee.strip():
+            result["marquee"] = marquee.strip()
+        else:
+            errors.append(f"{rel}: arcade.json marquee must be a non-empty string")
+    return result, errors
 
 
 def parse_game(path: Path) -> tuple[Game | None, list[str]]:
@@ -127,6 +169,9 @@ def parse_game(path: Path) -> tuple[Game | None, list[str]]:
             f'{rel}: <meta name="game-accent"> is not a hex colour: {accent!r}'
         )
 
+    extra, extra_errors = load_arcade_json(path.parent)
+    errors.extend(extra_errors)
+
     if errors:
         return None, errors
 
@@ -140,6 +185,8 @@ def parse_game(path: Path) -> tuple[Game | None, list[str]]:
             accent=accent,
             controls=controls,
             cover=find_cover(path.parent),
+            cabinet=extra["cabinet"] or accent,
+            marquee=extra["marquee"] or title,
         ),
         [],
     )
@@ -185,38 +232,44 @@ def sort_games(games: list[Game]) -> list[Game]:
 
 def render_card(game: Game, today: date) -> str:
     slug = esc(game.slug)
+    is_new = (today - game.added).days <= NEW_DAYS
+    cover_path = f"games/{game.slug}/{game.cover}" if game.cover else ""
+
     if game.cover:
-        art = (
-            f'<img class="tile" src="games/{slug}/{game.cover}" '
-            f'alt="" loading="lazy">'
-        )
+        art = f'<img src="{esc(cover_path)}" alt="" loading="lazy">'
     else:
         art = fallback_tile(game)
 
-    badge = ""
-    if (today - game.added).days <= NEW_DAYS:
-        badge = '<span class="badge">New</span>'
+    badge = '<span class="badge">New</span>' if is_new else ""
 
-    chips = ""
+    tags = ""
     if game.tags:
-        items = "".join(f'<li class="chip">{esc(tag)}</li>' for tag in game.tags)
-        chips = f'\n  <ul class="chips" role="list">{items}</ul>'
+        items = "".join(f"<li>{esc(tag)}</li>" for tag in game.tags)
+        tags = f'\n  <ul class="game-tags" role="list">{items}</ul>'
 
     controls = ""
     if game.controls:
         controls = (
-            f'\n  <p class="controls"><span>Controls</span> {esc(game.controls)}</p>'
+            f'\n  <p class="game-controls"><span>Controls</span> {esc(game.controls)}</p>'
         )
 
+    attrs = (
+        f'data-slug="{slug}" data-title="{esc(game.title)}" '
+        f'data-marquee="{esc(game.marquee)}" data-cabinet="{esc(game.cabinet)}"\n'
+        f'      data-cover="{esc(cover_path)}" data-monogram="{esc(monogram(game.slug))}" '
+        f'data-new="{"1" if is_new else "0"}"\n'
+        f'      data-tags="{esc(",".join(game.tags))}" '
+        f'data-controls="{esc(game.controls)}"'
+    )
     return (
-        f'<li class="card" style="--accent:{game.accent}">\n'
-        f'  <a class="card-link" href="games/{slug}/">\n'
-        f'    <span class="art">{art}</span>\n'
-        f'    <span class="card-body">\n'
-        f'      <h2 class="card-title">{esc(game.title)}{badge}</h2>\n'
-        f'      <span class="blurb">{esc(game.description)}</span>\n'
+        f'<li class="game" {attrs}>\n'
+        f'  <a class="game-link" href="games/{slug}/">\n'
+        f'    <span class="game-art">{art}</span>\n'
+        f'    <span class="game-body">\n'
+        f'      <h2 class="game-title">{esc(game.title)}{badge}</h2>\n'
+        f'      <span class="game-blurb">{esc(game.description)}</span>\n'
         f"    </span>\n"
-        f"  </a>{chips}{controls}\n"
+        f"  </a>{tags}{controls}\n"
         f"</li>"
     )
 
@@ -225,7 +278,7 @@ def render_grid(games: list[Game], today: date) -> str:
     if not games:
         return '<p class="empty">No games yet.</p>'
     cards = "\n".join(render_card(game, today) for game in games)
-    return f'<ul class="grid" role="list">\n{cards}\n</ul>'
+    return f'<ul class="games" id="games" role="list">\n{cards}\n</ul>'
 
 
 def splice(index_text: str, block: str) -> str:

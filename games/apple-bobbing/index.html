@@ -11,6 +11,34 @@
     <meta name="game-controls" content="Tap an apple, then pick the right answer before the timer runs out. Drag on the water to stir">
     <script type="module" crossorigin src="./assets/index-DbgJ57FT.js"></script>
     <link rel="stylesheet" crossorigin href="./assets/index-DvW9oRQ7.css">
+    <link rel="stylesheet" href="./overlay.css">
+
+    <!--
+      ═══════════════════════════════════════════════════════════════════
+      FIREBASE CONFIGURATION — required for the shared leaderboard.
+
+      1. Go to https://console.firebase.google.com/
+      2. Create a project (free Spark plan is fine)
+      3. Add a Web App → copy the firebaseConfig object values below
+      4. In Firestore Database → Rules, set:
+            allow read, write: if true;   ← for open arcade use
+         (or add rate-limiting rules for production)
+      ═══════════════════════════════════════════════════════════════════
+    -->
+    <script>
+      window.FIREBASE_CONFIG = {
+        apiKey:            "AIzaSyCTm7QbwAQOISxsXaojUSY0K2cBJQY85FU",
+        authDomain:        "applebobbing-4c406.firebaseapp.com",
+        projectId:         "applebobbing-4c406",
+        storageBucket:     "applebobbing-4c406.firebasestorage.app",
+        messagingSenderId: "940522964879",
+        appId:             "1:940522964879:web:ebb58906459295ef76edfa"
+      };
+    </script>
+
+    <script type="module" src="./splash.js"></script>
+    <script type="module" src="./quickfire.js"></script>
+    <script type="module" src="./leaderboard.js"></script>
   </head>
   <body>
     <div id="app"></div>
@@ -34,6 +62,7 @@
       </div>
       <div id="fps" class="hidden"></div>
       <a id="arcade-link" href="../../">&larr; Arcade</a>
+      <button id="mute-btn" aria-label="Toggle music and sound effects" title="Toggle sound">🔊</button>
     </div>
     <div id="backdrop" class="hidden"></div>
     <section id="quiz-card" class="sheet hidden" aria-live="polite">

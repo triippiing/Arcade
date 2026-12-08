@@ -38,6 +38,11 @@ const RIM_LIGHT = { intensity: 7, distance: 10, decay: 1.3, out: 1.8, y: 2.3, z:
 const HAZE = { colour: '#6a3a8a', opacity: 0.1, cards: [[0, 2.6, -9, 14, 5], [-5.5, 1.5, -4.5, 9, 4], [5.5, 1.5, -4.5, 9, 4]] };
 const MIST = { colour: '#3a2448', y: 0.12, opacity: 0.32, scale: 5 };
 const DUST = { count: 260, colour: '#ffe6c4' };
+// The background's brightness: the attractions' and posters' self-glow, the
+// painted light they and the signs and tubes throw, and the haze and mist,
+// as a share of the builder's look (1). The ring, the lamp and the live
+// lights are not part of it.
+export const ROOM_LEVEL = 1;
 
 function canvasTex(size, draw, anisotropy) {
   const c = document.createElement('canvas');
@@ -292,6 +297,30 @@ function spillOnWall(R, angle, colour, w, y0, y1, strength, name) {
   return spill;
 }
 
+// Everything setLevel() scales, each with its value at level 1: a
+// self-lit or painted-light material's colour, a lit paint's emissive
+// intensity, a haze card's opacity or the mist's opacity uniform.
+function levelTargets(group, haze, ground) {
+  const out = [];
+  const take = (m) => {
+    if (m.isMeshBasicMaterial && (m.toneMapped === false || m.blending === THREE.AdditiveBlending)) {
+      out.push({ m, key: 'color', base: m.color.clone() });
+    } else if (m.isMeshStandardMaterial && m.emissiveIntensity > 0 && m.emissive.getHex() !== 0) {
+      out.push({ m, key: 'emissiveIntensity', base: m.emissiveIntensity });
+    }
+  };
+  const seen = new Set();
+  for (const o of group.children) {
+    if (!/^(prop|poster):|^wall-spill/.test(o.name)) continue;
+    o.traverse((c) => {
+      for (const m of [].concat(c.material || [])) if (!seen.has(m)) { seen.add(m); take(m); }
+    });
+  }
+  for (const s of haze.children) out.push({ m: s.material, key: 'opacity', base: s.material.opacity });
+  out.push({ m: ground.material.uniforms.uOpacity, key: 'value', base: ground.material.uniforms.uOpacity.value });
+  return out;
+}
+
 // Stand obj at angle (0 = toward the front camera) and distance d, at height
 // y, facing the room's centre; it does not move again.
 function place(obj, angle, d, y = 0) {
@@ -301,7 +330,9 @@ function place(obj, angle, d, y = 0) {
   return obj;
 }
 
-export function buildRoom({ scene, renderer, radius, floor, cabinets = [], colors = [], lampPos, reducedMotion = false }) {
+// onChange: called when the room changes outside the frame loop (setLevel),
+// so a still scene can render it.
+export function buildRoom({ scene, renderer, radius, floor, cabinets = [], colors = [], lampPos, reducedMotion = false, onChange = () => {} }) {
   const layout = roomLayout(radius);
   const R = layout.wall;
   const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
@@ -420,6 +451,18 @@ export function buildRoom({ scene, renderer, radius, floor, cabinets = [], color
   }
   drift(0);
 
+  const levels = levelTargets(group, haze, ground);
+  let level = 1;
+  function setLevel(k) {
+    level = Math.max(0, Number(k) || 0);
+    for (const { m, key, base } of levels) {
+      if (key === 'color') m.color.copy(base).multiplyScalar(level);
+      else if (key === 'emissiveIntensity') m[key] = base * level;
+      else m[key] = Math.min(1, base * level);   // an opacity
+    }
+  }
+  setLevel(ROOM_LEVEL);
+
   scene.add(group);
 
   const count = cabinets.length;
@@ -432,6 +475,9 @@ export function buildRoom({ scene, renderer, radius, floor, cabinets = [], color
   return {
     group,
     lights: { rim, crt },
+    // The background's brightness (see ROOM_LEVEL); renders the change.
+    setLevel(k) { setLevel(k); onChange(); },
+    get level() { return level; },
     // ctx: reach (camera's distance from the ring's axis), blend (0 ring shot,
     // 1 close shot), front (which cabinet is at the front, continuous).
     update(now, { reach, front = 0 }) {

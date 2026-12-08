@@ -327,7 +327,10 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
   });
 
   // The arcade room round the ring: carpet, walls, neon, signs and the air.
-  const room = buildRoom({ scene, renderer, radius, floor, cabinets, colors, lampPos, reducedMotion });
+  const room = buildRoom({
+    scene, renderer, radius, floor, cabinets, colors, lampPos, reducedMotion,
+    onChange: () => { if (reducedMotion) requestRender(); },
+  });
 
   // --- Camera shots --------------------------------------------------------
 

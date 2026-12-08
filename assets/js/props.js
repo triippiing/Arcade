@@ -13,7 +13,8 @@ import * as THREE from 'three';
 import { floorGlow } from './glow.js';
 
 // How brightly screens, backglass, menus and posters light themselves, as a
-// share of the look spike's. The starting level for the brightness checkpoint.
+// share of the look spike's. room.js scales it further by the room's level
+// (ROOM_LEVEL, setLevel).
 export const SELF_GLOW = 0.8;
 
 const ANISOTROPY = 4;
@@ -75,8 +76,11 @@ function glowAt(g, colour, w, d, strength, x, z) {
   g.add(f);
 }
 
-function glowText(g, text, x, y, px, colour, font = 'Bungee') {
+// maxW: the widest the text may run (px); a longer one shrinks to fit.
+function glowText(g, text, x, y, px, colour, font = 'Bungee', maxW = Infinity) {
   g.font = `${px}px ${font}`;
+  const fit = maxW / g.measureText(text).width;
+  if (fit < 1) { px = Math.floor(px * fit); g.font = `${px}px ${font}`; }
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.shadowColor = colour;
@@ -271,8 +275,9 @@ function hoops() {
   g.add(rim);
   g.add(plane(1.0, 0.34, lit(hoopScore()), 0, 2.78, -0.95));
   g.add(box(1.04, 0.4, 0.1, body, 0, 2.78, -1.0));
+  // The ball rack, two staggered rows, nearly centred on the ramp.
   const at = [];
-  for (let k = 0; k < 6; k++) at.push([-0.3 + (k % 3) * 0.3 + (k > 2 ? 0.15 : 0), 0.98 + (k > 2 ? 0.05 : 0), 0.8 - (k > 2 ? 0.22 : 0)]);
+  for (let k = 0; k < 6; k++) at.push([-0.35 + (k % 3) * 0.3 + (k > 2 ? 0.15 : 0), 0.98 + (k > 2 ? 0.05 : 0), 0.8 - (k > 2 ? 0.22 : 0)]);
   g.add(repeats(new THREE.SphereGeometry(0.11, 16, 12), paint('#e2662a', { roughness: 0.7 }), at));
   glowAt(g, '#ff8a2e', 1.2, 1.2, 0.16, 0, 1.6);
   g.userData.spill = { colour: '#ff8a2e', w: 1.3, y0: 1.9, y1: 3.4, strength: 0.16 };
@@ -450,7 +455,7 @@ const POSTERS = {
     c.lineWidth = 2;
     for (let k = -8; k <= 8; k++) { c.beginPath(); c.moveTo(w / 2 + k * 8, h * 0.6); c.lineTo(w / 2 + k * 60, h); c.stroke(); }
     for (let k = 1; k < 8; k++) { const y = h * 0.6 + (h * 0.4) * (k / 8) ** 1.8; c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); }
-    glowText(c, 'NIGHT DRIVE', w / 2, h * 0.12, 30, '#2ee6ff');
+    glowText(c, 'NEON HIGHWAY', w / 2, h * 0.12, 30, '#2ee6ff', 'Bungee', w * 0.9);
   },
   space: (c, w, h, rand) => {
     c.fillStyle = '#05040f';
@@ -465,7 +470,7 @@ const POSTERS = {
     c.beginPath(); c.moveTo(w * 0.35, h * 0.55); c.lineTo(w * 0.25, h * 0.75); c.lineTo(w * 0.45, h * 0.75); c.closePath(); c.fill();
     c.fillStyle = '#ffe23a';
     c.fillRect(w * 0.34, h * 0.4, 4, 40);
-    glowText(c, 'STAR RAID', w / 2, h * 0.88, 34, '#ff3fa4');
+    glowText(c, 'COMET SQUAD', w / 2, h * 0.88, 34, '#ff3fa4', 'Bungee', w * 0.9);
   },
   memphis: (c, w, h, rand) => {
     c.fillStyle = '#ffe9d6';
@@ -501,7 +506,7 @@ const POSTERS = {
     c.fillStyle = '#111';
     c.fillRect(w * 0.37, h * 0.87, 20, 10);
     c.fillRect(w * 0.58, h * 0.87, 20, 10);
-    glowText(c, 'TURBO 84', w / 2, h * 0.16, 38, '#ffe23a');
+    glowText(c, 'REDLINE 84', w / 2, h * 0.16, 38, '#ffe23a', 'Bungee', w * 0.9);
   },
 };
 

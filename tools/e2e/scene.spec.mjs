@@ -596,3 +596,36 @@ test('teardown frees the room', async ({ page }) => {
   expect(left.total).toBeGreaterThan(50);
   expect(left.left).toEqual([]);
 });
+
+// The brightness checkpoint (Task 5): setLevel scales the background's
+// self-glow and air, leaves the ring cabinets alone, renders the change under
+// reduced motion and goes back exactly at 1.
+test('room level brightens the background only', async ({ page }) => {
+  await open(page, '?reduced=1');
+  const got = await page.evaluate(async () => {
+    const { room, cabinets } = window.scene.debug;
+    const d = window.scene.debug;
+    const poster = room.group.getObjectByName('poster:sunset').children[1].material;
+    const screen = room.group.getObjectByName('prop:upright').children.find((c) => c.material?.map).material;
+    const haze = room.group.getObjectByName('haze').children[0].material;
+    const cab = cabinets[0].userData.marquee.material;
+    const read = () => ({
+      poster: poster.emissiveIntensity, screen: screen.color.r, haze: haze.opacity,
+      cab: [cab.color?.getHex(), cab.emissiveIntensity, cab.opacity],
+    });
+    const a = read();
+    const f0 = d.frames;
+    room.setLevel(1.35);
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const b = { ...read(), rendered: d.frames > f0, level: room.level };
+    room.setLevel(1);
+    return { a, b, c: read() };
+  });
+  expect(got.b.level).toBe(1.35);
+  expect(got.b.poster).toBeCloseTo(got.a.poster * 1.35, 5);
+  expect(got.b.screen).toBeCloseTo(got.a.screen * 1.35, 5);
+  expect(got.b.haze).toBeCloseTo(got.a.haze * 1.35, 5);
+  expect(got.b.cab).toEqual(got.a.cab);
+  expect(got.b.rendered).toBe(true);
+  expect(got.c).toEqual(got.a);
+});

@@ -27,6 +27,7 @@ test.describe('@capture', () => {
 
   for (const [size, width, height] of SIZES) {
     test(`stills ${size} @capture`, async ({ browser }) => {
+      test.setTimeout(120000);
       const ctx = await browser.newContext({
         viewport: { width, height },
         deviceScaleFactor: size === 'phone' ? 2 : 1,

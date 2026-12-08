@@ -45,10 +45,11 @@ const DUST = { count: 260, colour: '#ffe6c4' };
 export const ROOM_LEVEL = 1;
 const LEVEL_GAMMA = 2.2;
 
-function canvasTex(size, draw, anisotropy) {
+function canvasTex(size, draw, anisotropy, height = size) {
   const c = document.createElement('canvas');
-  c.width = c.height = size;
-  draw(c.getContext('2d'), size);
+  c.width = size;
+  c.height = height;
+  draw(c.getContext('2d'), size, height);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
@@ -110,35 +111,67 @@ function tube(R, y, colour, r) {
   return m;
 }
 
-// Neon lettering on a w x h plane: three glow strokes and a white core. The
-// text is shrunk to 64% of the canvas width at most, so long words fit.
+// Neon lettering. Each sign is drawn on a 1024 x SIGN.h canvas: glow strokes
+// (blur, alpha, width) in the sign's colour and a white core. glow is the
+// halo's colour where it differs from the sign's (the wall spill keeps the
+// sign's); spacing is extra letter spacing in canvas px.
+const SIGN = { h: 512, band: 409.6, fit: 0.64, size: 0.2 };
+const SIGN_STYLE = {
+  default: { glow: null, strokes: [[60, 0.5, 18], [28, 0.8, 10], [8, 1, 5]], core: 2.5, spacing: 0 },
+  // Yellow swamps its letters at the default halo: a deeper glow, a tighter,
+  // fainter halo, a brighter core and wider letters.
+  'INSERT COIN': { glow: '#ffc81e', strokes: [[36, 0.32, 12], [16, 0.6, 7], [5, 1, 4]], core: 2.2, spacing: 10 },
+};
+
+// Safety net under the halo: fades the canvas to nothing over its last pad px
+// on every side, so no edge can cut the glow.
+function featherEdges(g, w, h, pad) {
+  g.save();
+  g.globalCompositeOperation = 'destination-in';
+  for (const [x1, y1, len] of [[w, 0, w], [0, h, h]]) {
+    const grd = g.createLinearGradient(0, 0, x1, y1);
+    grd.addColorStop(0, 'rgba(0,0,0,0)');
+    grd.addColorStop(pad / len, 'rgba(0,0,0,1)');
+    grd.addColorStop(1 - pad / len, 'rgba(0,0,0,1)');
+    grd.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, w, h);
+  }
+  g.restore();
+}
+
+// A sign on a w x h band of the wall. The canvas is taller than the band (the
+// halo needs room above and below the letters), so the plane is too, at the
+// band's scale: the letters keep their size. The halo fades out well inside
+// the canvas (the letters take SIGN.fit of its width, the blur reaches about
+// 1.5 x its size past them).
 function neonSign(text, colour, w, h, anisotropy) {
-  const tex = canvasTex(1024, (g, n) => {
-    let px = n * 0.2;
+  const style = SIGN_STYLE[text] || SIGN_STYLE.default;
+  const tex = canvasTex(1024, (g, n, hgt) => {
+    let px = n * SIGN.size;
     g.font = `${px}px Bungee`;
-    const fit = (n * 0.64) / g.measureText(text).width;
+    g.letterSpacing = `${style.spacing}px`;
+    const fit = (n * SIGN.fit) / g.measureText(text).width;
     if (fit < 1) { px *= fit; g.font = `${px}px Bungee`; }
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.lineJoin = 'round';
-    for (const [blur, alpha, lw] of [[60, 0.5, 18], [28, 0.8, 10], [8, 1, 5]]) {
-      g.shadowColor = g.strokeStyle = colour;
+    for (const [blur, alpha, lw] of style.strokes) {
+      g.shadowColor = g.strokeStyle = style.glow || colour;
       g.shadowBlur = blur;
       g.globalAlpha = alpha;
       g.lineWidth = lw;
-      g.strokeText(text, n / 2, n / 2);
+      g.strokeText(text, n / 2, hgt / 2);
     }
     g.globalAlpha = 1;
     g.shadowBlur = 0;
     g.strokeStyle = '#fff';
-    g.lineWidth = 2.5;
-    g.strokeText(text, n / 2, n / 2);
-  }, anisotropy);
-  // Only the middle band of the square canvas holds the text.
+    g.lineWidth = style.core;
+    g.strokeText(text, n / 2, hgt / 2);
+    featherEdges(g, n, hgt, 40);
+  }, anisotropy, SIGN.h);
   tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.offset.set(0, 0.3);
-  tex.repeat.set(1, 0.4);
-  return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({
+  return new THREE.Mesh(new THREE.PlaneGeometry(w, h * SIGN.h / SIGN.band), new THREE.MeshBasicMaterial({
     map: tex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, fog: false,
   }));
 }
@@ -372,7 +405,10 @@ export function buildRoom({ scene, renderer, radius, floor, cabinets = [], color
 
   for (const { text, colour, angle, y, w, h } of layout.signs) {
     const sign = neonSign(text, colour, w, h, anisotropy);
-    sign.position.set((R - 0.15) * Math.sin(angle), y, (R - 0.15) * Math.cos(angle));
+    // A flat sign on a curved wall: stood off far enough that its ends clear
+    // the wall by 5 cm (else the wall cuts the glow off square at both ends).
+    const d = Math.min(R - 0.15, Math.sqrt((R - 0.05) ** 2 - (w / 2) ** 2));
+    sign.position.set(d * Math.sin(angle), y, d * Math.cos(angle));
     sign.lookAt(0, y, 0);
     group.add(sign);
     // Its glow on the wall behind, kept out of the quiet zone.

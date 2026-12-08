@@ -218,6 +218,8 @@ function disposeTree(root) {
     // Attract-mode pages not on screen right now belong to no material.
     for (const t of Object.values(o.userData?.attract?.pages || {})) if (t?.isTexture) textures.add(t);
     o.geometry?.dispose();
+    // Instance matrices and colours live in their own buffers.
+    if (o.isInstancedMesh) o.dispose();
     for (const m of [].concat(o.material || [])) {
       for (const v of Object.values(m)) if (v?.isTexture) textures.add(v);
       for (const u of Object.values(m.uniforms || {})) if (u?.value?.isTexture) textures.add(u.value);
@@ -262,6 +264,7 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
   const floor = new THREE.Mesh(new THREE.CircleGeometry(40, 64), new THREE.MeshStandardMaterial({
     color: '#1c1718', roughness: 0.75, roughnessMap: floorMap, metalness: 0.05, envMapIntensity: 0.6,
   }));
+  floor.name = 'floor';
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   const decal = stepUpDecal();

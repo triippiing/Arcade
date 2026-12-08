@@ -319,7 +319,7 @@ function drinks() {
 function snacks() {
   const g = new THREE.Group();
   g.add(box(0.95, 1.9, 0.85, paint('#202028', { roughness: 0.4 }), 0, 0.95, 0));
-  const window = tex(256, 384, (c, w, h) => {
+  const pane = tex(256, 384, (c, w, h) => {
     c.fillStyle = '#d9e2ea';
     c.fillRect(0, 0, w, h);
     const cols = ['#ff3fa4', '#ffe23a', '#2ee6ff', '#ff7a2e', '#3dff8a', '#8b5cff', '#ff4040'];
@@ -334,7 +334,7 @@ function snacks() {
       }
     }
   });
-  g.add(plane(0.62, 1.3, lit(window, '#d0d0d0'), -0.1, 1.2, 0.426));
+  g.add(plane(0.62, 1.3, lit(pane, '#d0d0d0'), -0.1, 1.2, 0.426));
   g.add(box(0.18, 0.7, 0.02, paint('#333'), 0.34, 1.2, 0.43));
   const top = tex(256, 64, (c, w, h) => {
     c.fillStyle = '#111';

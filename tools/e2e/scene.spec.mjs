@@ -393,8 +393,10 @@ test('room is built', async ({ page }) => {
 // against the fog. Measured as the marquee's mean over the fog colour
 // (marqueeOverFog): pictureContrast's title-stroke ratio falls with the
 // marquee's size alone, fog or none, in a phone's ring shot.
+// The fog's density is fogDensity(reach) for the camera's distance from the
+// ring's axis, in both shots' viewports.
 test('portrait ring shot does not fog the front cabinet', async ({ page }) => {
-  await open(page, '?reduced=1');
+  const errors = await open(page, '?reduced=1');
   const marquee = {};
   for (const [w, h] of [[1280, 800], [360, 740]]) {
     await page.setViewportSize({ width: w, height: h });
@@ -405,8 +407,15 @@ test('portrait ring shot does not fog the front cabinet', async ({ page }) => {
     });
     await page.evaluate(() => window.frame());
     marquee[w] = await page.evaluate(() => window.marqueeOverFog(0));
+    const fog = await page.evaluate(async () => {
+      const { fogDensity } = await import('/assets/js/room-layout.js');
+      const { scene, camera } = window.scene.debug;
+      return { density: scene.fog.density, want: fogDensity(Math.hypot(camera.position.x, camera.position.z)) };
+    });
+    expect(fog.density, `fog density at ${w}x${h}`).toBeCloseTo(fog.want, 6);
   }
   expect(marquee[360]).toBeGreaterThanOrEqual(0.9 * marquee[1280]);
+  expect(errors).toEqual([]);
 });
 
 // Grounding (Task 3): the room's live lights stay in budget, the three CRT
@@ -580,12 +589,18 @@ test('teardown frees the room', async ({ page }) => {
     const things = new Map();
     const take = (root) => root.traverse((o) => {
       if (o.geometry) things.set(o.geometry, `${o.name || o.type} geometry`);
+      if (o.isInstancedMesh) things.set(o, `${o.name || o.type} instances`);
       for (const m of [].concat(o.material || [])) {
         for (const v of Object.values(m)) if (v?.isTexture && !v.userData?.shared) things.set(v, `${o.name || o.type} texture`);
         for (const u of Object.values(m.uniforms || {})) if (u?.value?.isTexture && !u.value.userData?.shared) things.set(u.value, `${o.name || o.type} uniform texture`);
       }
     });
     take(room.group);
+    // The floor is the scene's, but the room dressed it in carpet.
+    const floor = window.scene.debug.scene.getObjectByName('floor');
+    if (!floor.material.map) throw new Error('floor has no carpet');
+    take(floor);
+    things.set(floor.material, 'carpet material');
     // The room's additions to the ring cabinets: contact shadows and floor glows.
     for (const cab of cabinets) for (const c of cab.children) if (/^(contact-shadow|floor-glow)/.test(c.name)) take(c);
     const fired = new Set();

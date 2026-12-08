@@ -61,6 +61,8 @@ export function roomLayout(ringR) {
   };
 }
 
-// Fog thins as the camera reaches further, so the ring always looks equally hazy.
+// Fog thins as the camera reaches further than the desktop ring shot (9.3),
+// so a pull-back looks equally hazy; nearer, it holds at the spike's 0.045, so
+// stepping up does not thicken it.
 const FOG_K = 0.045 * 9.3;
-export const fogDensity = (reach) => FOG_K / reach;
+export const fogDensity = (reach) => Math.min(FOG_K / 9.3, FOG_K / reach);

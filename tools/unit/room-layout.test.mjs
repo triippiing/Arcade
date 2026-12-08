@@ -41,9 +41,10 @@ test('roomLayout contents and distances', () => {
   for (const p of r.props) assert.ok(p.dist < r.wall && p.dist > ringR + 2, `${p.kind} dist ${p.dist}`);
 });
 
-test('fogDensity falls with reach and keeps the ring equally foggy', () => {
-  assert.ok(L.fogDensity(6) > L.fogDensity(9));
-  assert.ok(L.fogDensity(9) > L.fogDensity(14));
-  const k = L.fogDensity(9) * 9;
-  for (const r of [6, 14]) assert.ok(Math.abs(L.fogDensity(r) * r - k) < 1e-9);
+test('fogDensity is the spike\'s 0.045 up close and thins with reach beyond 9.3', () => {
+  for (const r of [4, 6, 9.3]) assert.ok(Math.abs(L.fogDensity(r) - 0.045) < 1e-9);
+  const k = L.fogDensity(9.3) * 9.3;
+  for (const r of [9.3, 12, 14]) assert.ok(Math.abs(L.fogDensity(r) * r - k) < 1e-9);
+  const reaches = [2, 4, 6, 9, 9.3, 9.5, 12, 14, 20];
+  for (let i = 1; i < reaches.length; i++) assert.ok(L.fogDensity(reaches[i]) <= L.fogDensity(reaches[i - 1]));
 });

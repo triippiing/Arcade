@@ -788,6 +788,9 @@ async function tabTo(page, id) {
 const near = (c, p, px = 90) => Math.max(c.left - p.x, p.x - c.right, 0) ** 2 + Math.max(c.top - p.y, p.y - c.bottom, 0) ** 2 <= px * px;
 
 test('keyboard reaches every control with visible focus', async ({ page }) => {
+  // The longest walk in the suite (every control, a dolly in and out): with
+  // the arcade room in, software-rendered desktop runs take ~34 s.
+  test.setTimeout(60000);
   const errors = await open(page);
   const games = trapGames(page);
   await settle(page);

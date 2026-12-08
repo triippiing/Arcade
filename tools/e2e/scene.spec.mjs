@@ -359,3 +359,288 @@ test('close shot holds the front how-to pages longer', async ({ page }) => {
   await page.evaluate(() => window.scene.show({ step: 2, index: 2, shot: 'ring' }));
   expect(new Set(await clocks())).toEqual(new Set([5]));
 });
+
+// The arcade room round the ring (Task 2): the shell is built, the fog is
+// exponential and camera-relative, and STEP UP sits on its own dark mat.
+test('room is built', async ({ page }) => {
+  const errors = await open(page, '?reduced=1');
+  const room = await page.evaluate(() => {
+    const { room, scene } = window.scene.debug;
+    const decal = scene.getObjectByName('step-up');
+    const mat = scene.getObjectByName('step-up-mat');
+    scene.updateMatrixWorld(true);
+    const at = (o) => o && o.getWorldPosition(o.position.clone()).toArray();
+    return {
+      children: room?.group?.children.length ?? 0,
+      inScene: room?.group?.parent === scene,
+      exp2: !!scene.fog?.isFogExp2,
+      mat: mat?.isMesh ? at(mat) : null,
+      decal: at(decal),
+    };
+  });
+  expect(room.children).toBeGreaterThan(0);
+  expect(room.inScene).toBe(true);
+  expect(room.exp2).toBe(true);
+  expect(room.mat).not.toBeNull();
+  expect(Math.abs(room.mat[0] - room.decal[0])).toBeLessThan(0.01);
+  expect(Math.abs(room.mat[2] - room.decal[2])).toBeLessThan(0.01);
+  expect(room.mat[1]).toBeLessThan(room.decal[1]);
+  expect(errors).toEqual([]);
+});
+
+// Fog follows the camera: the portrait ring shot pulls back further, but the
+// front marquee must not lose more than a tenth of its landscape contrast
+// against the fog. Measured as the marquee's mean over the fog colour
+// (marqueeOverFog): pictureContrast's title-stroke ratio falls with the
+// marquee's size alone, fog or none, in a phone's ring shot.
+// The fog's density is fogDensity(reach) for the camera's distance from the
+// ring's axis, in both shots' viewports.
+test('portrait ring shot does not fog the front cabinet', async ({ page }) => {
+  const errors = await open(page, '?reduced=1');
+  const marquee = {};
+  for (const [w, h] of [[1280, 800], [360, 740]]) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.evaluate(() => {
+      window.scene.resize();
+      window.scene.debug.setAttract('cover');
+      window.scene.show({ step: 0, index: 0, shot: 'ring' });
+    });
+    await page.evaluate(() => window.frame());
+    marquee[w] = await page.evaluate(() => window.marqueeOverFog(0));
+    const fog = await page.evaluate(async () => {
+      const { fogDensity } = await import('/assets/js/room-layout.js');
+      const { scene, camera } = window.scene.debug;
+      return { density: scene.fog.density, want: fogDensity(Math.hypot(camera.position.x, camera.position.z)) };
+    });
+    expect(fog.density, `fog density at ${w}x${h}`).toBeCloseTo(fog.want, 6);
+  }
+  expect(marquee[360]).toBeGreaterThanOrEqual(0.9 * marquee[1280]);
+  expect(errors).toEqual([]);
+});
+
+// Grounding (Task 3): the room's live lights stay in budget, the three CRT
+// lights follow the front, and nothing in the air moves under reduced motion.
+test('live lights stay in budget', async ({ page }) => {
+  const errors = await open(page, '?reduced=1');
+  const lights = await page.evaluate(() => {
+    const { scene, room } = window.scene.debug;
+    const mine = new Set([...room.lights.rim, ...room.lights.crt]);
+    const points = [];
+    scene.traverse((o) => { if (o.isPointLight) points.push(o); });
+    return { points: points.length, stray: points.filter((p) => !mine.has(p)).length, rim: room.lights.rim.length, crt: room.lights.crt.length };
+  });
+  expect(lights.points).toBeLessThanOrEqual(5);
+  expect(lights.stray).toBe(0);
+  expect(lights.rim).toBe(2);
+  expect(lights.crt).toBeGreaterThan(0);
+  expect(lights.crt).toBeLessThanOrEqual(3);
+  expect(errors).toEqual([]);
+});
+
+test('crt lights follow the front', async ({ page }) => {
+  await open(page, '?reduced=1');
+  await page.evaluate(() => window.scene.show({ step: 2, index: 2, shot: 'ring' }));
+  await page.evaluate(() => window.frame());
+  const near = await page.evaluate(() => {
+    const { room, cabinets, scene } = window.scene.debug;
+    scene.updateMatrixWorld(true);
+    const screens = cabinets.map((c) => c.userData.screen.getWorldPosition(c.position.clone()));
+    return room.lights.crt.map((l) => {
+      const p = l.getWorldPosition(l.position.clone());
+      const d = screens.map((s) => s.distanceTo(p));
+      const i = d.indexOf(Math.min(...d));
+      return { i, d: d[i], on: l.intensity > 0 };
+    });
+  });
+  expect(near.length).toBe(3);
+  for (const n of near) {
+    expect([1, 2, 3]).toContain(n.i);
+    expect(n.d).toBeLessThanOrEqual(1.5);
+  }
+  expect(new Set(near.map((n) => n.i))).toEqual(new Set([1, 2, 3]));
+  // The front cabinet's light is lit.
+  expect(near.find((n) => n.i === 2).on).toBe(true);
+});
+
+test('reduced motion keeps the haze still', async ({ page }) => {
+  await open(page, '?reduced=1');
+  const air = () => page.evaluate(() => {
+    const { scene } = window.scene.debug;
+    const mist = scene.getObjectByName('mist');
+    const haze = scene.getObjectByName('haze');
+    const dust = scene.getObjectByName('dust');
+    return {
+      mist: mist?.material.uniforms.uTime.value ?? null,
+      haze: haze ? haze.children.map((s) => s.position.toArray().join()).join(';') : null,
+      dust: dust ? dust.rotation.y : null,
+    };
+  });
+  const a = await air();
+  expect(a.mist).not.toBeNull();
+  expect(a.haze).not.toBeNull();
+  expect(a.dust).not.toBeNull();
+  await page.waitForTimeout(1000);
+  // Force a render, so a moving clock would show.
+  await page.evaluate(() => window.scene.show({ step: 0, index: 0, shot: 'ring' }));
+  await page.evaluate(() => window.frame());
+  await page.evaluate(() => window.frame());
+  expect(await air()).toEqual(a);
+});
+
+// The strip behind the front cabinet stays clear (+-0.2 rad round PI, 0.3 to
+// 1.8 m up): no spill, glow, prop or poster reaches into it. Each mesh's
+// world-space box (per instance, for instanced meshes) gives an angular range
+// and a height range; both overlapping the strip fails, even when no vertex
+// falls inside (a one-segment patch spanning the strip). A planted probe like
+// that proves the check bites.
+test('nothing bright stays in the quiet zone', async ({ page }) => {
+  await open(page, '?reduced=1');
+  const found = await page.evaluate(async () => {
+    const THREE = await import('three');
+    const { QUIET } = await import('../../assets/js/room-layout.js');
+    const { scene, room } = window.scene.debug;
+    scene.updateMatrixWorld(true);
+    const wrap = (a) => { let d = (a - Math.PI) % (2 * Math.PI); if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI; return d; };
+    const box = new THREE.Box3(), v = new THREE.Vector3(), m = new THREE.Matrix4();
+    // Angular and height range of a mesh's world-space box, per instance.
+    function hits(o) {
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      box.copy(o.geometry.boundingBox);
+      const count = o.isInstancedMesh ? o.count : 1;
+      for (let k = 0; k < count; k++) {
+        if (o.isInstancedMesh) { o.getMatrixAt(k, m); m.premultiply(o.matrixWorld); } else m.copy(o.matrixWorld);
+        let a0 = Infinity, a1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+        for (let c = 0; c < 8; c++) {
+          v.set(c & 1 ? box.max.x : box.min.x, c & 2 ? box.max.y : box.min.y, c & 4 ? box.max.z : box.min.z).applyMatrix4(m);
+          const d = wrap(Math.atan2(v.x, v.z));
+          a0 = Math.min(a0, d); a1 = Math.max(a1, d); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y);
+        }
+        if (a0 < QUIET.half && a1 > -QUIET.half && y0 < QUIET.high && y1 > QUIET.low) return true;
+      }
+      return false;
+    }
+    // The probe: a one-segment patch on the wall straight behind the front, 0.3 to 1.8 m.
+    const probe = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 1.5));
+    const wall = room.group.getObjectByName('room-wall');
+    if (!wall) return { probeCaught: 'no room-wall' };
+    probe.position.set(0, 1.05, -wall.geometry.parameters.radiusTop + 0.05);
+    probe.updateMatrixWorld(true);
+    const probeCaught = hits(probe);
+    const checked = [], bad = [];
+    const owner = (o) => { for (let p = o; p; p = p.parent) if (/^(prop|poster):/.test(p.name)) return p.name; return null; };
+    scene.traverse((o) => {
+      if (!o.isMesh) return;
+      const name = /^(wall-spill|floor-glow)/.test(o.name) ? o.name : owner(o);
+      if (!name) return;
+      checked.push(name);
+      if (hits(o)) bad.push(`${name}/${o.name || o.geometry.type}`);
+    });
+    return { probeCaught, checked: checked.length, spills: checked.filter((n) => n.startsWith('wall-spill')).length, bad };
+  });
+  expect(found.probeCaught).toBe(true);
+  expect(found.spills).toBeGreaterThanOrEqual(5);
+  expect(found.checked).toBeGreaterThan(100);
+  expect(found.bad).toEqual([]);
+});
+
+// The attractions (Task 4): every prop and poster from the layout is in the
+// room, none carries a live light, and a teardown frees everything the room
+// made (shared, module-cached textures aside).
+test('room has its attractions', async ({ page }) => {
+  await open(page, '?reduced=1');
+  const got = await page.evaluate(async () => {
+    const { roomLayout } = await import('../../assets/js/room-layout.js');
+    const { room } = window.scene.debug;
+    const layout = roomLayout(2.2);  // the kinds and counts do not depend on the ring
+    const want = {};
+    for (const p of layout.props) want[`prop:${p.kind}`] = (want[`prop:${p.kind}`] ?? 0) + 1;
+    const have = {};
+    let posters = 0;
+    room.group.traverse((o) => {
+      if (o.name.startsWith('prop:')) have[o.name] = (have[o.name] ?? 0) + 1;
+      if (o.name.startsWith('poster:')) posters++;
+    });
+    return { want, have, posters };
+  });
+  expect(got.have).toEqual(got.want);
+  expect(got.posters).toBe(6);
+});
+
+test('props carry no live lights', async ({ page }) => {
+  await open(page, '?reduced=1');
+  const lit = await page.evaluate(() => {
+    const out = [];
+    let props = 0;
+    window.scene.debug.room.group.traverse((o) => {
+      if (!/^(prop|poster):/.test(o.name)) return;
+      props++;
+      o.traverse((c) => { if (c.isLight) out.push(o.name); });
+    });
+    return { props, out };
+  });
+  expect(lit.props).toBeGreaterThan(0);
+  expect(lit.out).toEqual([]);
+});
+
+test('teardown frees the room', async ({ page }) => {
+  await open(page, '?reduced=1');
+  const left = await page.evaluate(() => {
+    const { room, cabinets } = window.scene.debug;
+    const things = new Map();
+    const take = (root) => root.traverse((o) => {
+      if (o.geometry) things.set(o.geometry, `${o.name || o.type} geometry`);
+      if (o.isInstancedMesh) things.set(o, `${o.name || o.type} instances`);
+      for (const m of [].concat(o.material || [])) {
+        for (const v of Object.values(m)) if (v?.isTexture && !v.userData?.shared) things.set(v, `${o.name || o.type} texture`);
+        for (const u of Object.values(m.uniforms || {})) if (u?.value?.isTexture && !u.value.userData?.shared) things.set(u.value, `${o.name || o.type} uniform texture`);
+      }
+    });
+    take(room.group);
+    // The floor is the scene's, but the room dressed it in carpet.
+    const floor = window.scene.debug.scene.getObjectByName('floor');
+    if (!floor.material.map) throw new Error('floor has no carpet');
+    take(floor);
+    things.set(floor.material, 'carpet material');
+    // The room's additions to the ring cabinets: contact shadows and floor glows.
+    for (const cab of cabinets) for (const c of cab.children) if (/^(contact-shadow|floor-glow)/.test(c.name)) take(c);
+    const fired = new Set();
+    for (const t of things.keys()) t.addEventListener('dispose', () => fired.add(t));
+    window.scene.dispose();
+    return { total: things.size, left: [...things].filter(([t]) => !fired.has(t)).map(([, n]) => n) };
+  });
+  expect(left.total).toBeGreaterThan(50);
+  expect(left.left).toEqual([]);
+});
+
+// The brightness checkpoint (Task 5): setLevel scales the background's
+// self-glow and air (by level^2.2, a perceptual step), leaves the ring cabinets alone, renders the change under
+// reduced motion and goes back exactly at 1.
+test('room level brightens the background only', async ({ page }) => {
+  await open(page, '?reduced=1');
+  const got = await page.evaluate(async () => {
+    const { room, cabinets } = window.scene.debug;
+    const d = window.scene.debug;
+    const poster = room.group.getObjectByName('poster:sunset').children[1].material;
+    const screen = room.group.getObjectByName('prop:upright').children.find((c) => c.material?.map).material;
+    const haze = room.group.getObjectByName('haze').children[0].material;
+    const cab = cabinets[0].userData.marquee.material;
+    const read = () => ({
+      poster: poster.emissiveIntensity, screen: screen.color.r, haze: haze.opacity,
+      cab: [cab.color?.getHex(), cab.emissiveIntensity, cab.opacity],
+    });
+    const a = read();
+    const f0 = d.frames;
+    room.setLevel(1.35);
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const b = { ...read(), rendered: d.frames > f0, level: room.level };
+    room.setLevel(1);
+    return { a, b, c: read() };
+  });
+  expect(got.b.level).toBe(1.35);
+  expect(got.b.poster).toBeCloseTo(got.a.poster * 1.35 ** 2.2, 5);
+  expect(got.b.screen).toBeCloseTo(got.a.screen * 1.35 ** 2.2, 5);
+  expect(got.b.haze).toBeCloseTo(got.a.haze * 1.35 ** 2.2, 5);
+  expect(got.b.cab).toEqual(got.a.cab);
+  expect(got.b.rendered).toBe(true);
+  expect(got.c).toEqual(got.a);
+});

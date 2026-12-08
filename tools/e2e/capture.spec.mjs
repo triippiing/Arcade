@@ -1,6 +1,7 @@
 // Review captures for Jack and the IBM previs. Not part of the default run:
 // the config excludes @capture; run with  CAPTURE=1 npx playwright test --project=capture
-// Output goes to ~/Desktop/arcade-carousel/ (not committed).
+// Output goes to ~/Desktop/arcade-carousel/ (not committed). The room
+// brightness stills (room-check/) run only with ROOMCHECK=1 as well.
 import { test } from '@playwright/test';
 import { mkdirSync, renameSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -26,6 +27,7 @@ test.describe('@capture', () => {
 
   for (const [size, width, height] of SIZES) {
     test(`stills ${size} @capture`, async ({ browser }) => {
+      test.setTimeout(120000);
       const ctx = await browser.newContext({
         viewport: { width, height },
         deviceScaleFactor: size === 'phone' ? 2 : 1,
@@ -54,6 +56,46 @@ test.describe('@capture', () => {
         await settle(page);
       }
       await ctx.close();
+    });
+  }
+
+  // The room's brightness checkpoint: ring and close stills of fcm5 at each
+  // room level, desktop and phone, into room-check/. Only with ROOMCHECK=1:
+  // CAPTURE=1 ROOMCHECK=1 npx playwright test --project=capture -g room-check
+  if (process.env.ROOMCHECK) {
+    const LEVELS = [0.7, 1, 1.35, 1.8];
+    test('room-check @capture', async ({ browser }) => {
+      test.setTimeout(120000);
+      const dir = join(OUT, 'room-check');
+      mkdirSync(dir, { recursive: true });
+      for (const [size, width, height] of SIZES) {
+        const ctx = await browser.newContext({
+          viewport: { width, height },
+          deviceScaleFactor: size === 'phone' ? 2 : 1,
+          isMobile: size === 'phone',
+          hasTouch: size === 'phone',
+        });
+        const page = await ctx.newPage();
+        await boot(page);
+        const shoot = async (shot) => {
+          for (const k of LEVELS) {
+            await page.evaluate((k) => window.__arcade.debug.room.setLevel(k), k);
+            await page.waitForTimeout(400);
+            await page.screenshot({ path: join(dir, `room-${k}-${shot}-${size}.png`) });
+          }
+        };
+        await page.evaluate(() => document.querySelectorAll('#games .game-link')[0].focus());
+        await page.evaluate(() => document.activeElement.blur());
+        // Every CRT holds its cover, so the levels compare like for like.
+        await page.evaluate(() => window.__arcade.debug.setAttract('cover'));
+        await settle(page);
+        await shoot('ring');
+        await click(page, '#stepup');
+        await settle(page);
+        await shoot('close');
+        await page.evaluate(() => { window.__arcade.debug.room.setLevel(1); window.__arcade.debug.setAttract(null); });
+        await ctx.close();
+      }
     });
   }
 

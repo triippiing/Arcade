@@ -4,9 +4,9 @@
 import * as THREE from 'three';
 import { CABINET, buildCabinet } from './cabinet.js';
 import { floorRoughness, loadCover, stepUpTexture, toColor } from './textures.js';
-import { ATTRACT, attractAt, nextAttractSwitch, retimeAttract, ringAngle, ringRadius } from './carousel-state.js';
+import { buildRoom } from './room.js';
+import { ATTRACT, attractAt, nextAttractSwitch, retimeAttract, ringAngle, ringRadius, screenPower } from './carousel-state.js';
 
-const GROUND = '#141113';
 const WARM = new THREE.Color('#ffe7cc');
 const LAMP_Y = 3.35;          // lamp mouth height
 const LAMP_FORWARD = 0.7;     // lamp sits this far in front of the front cabinet
@@ -218,6 +218,8 @@ function disposeTree(root) {
     // Attract-mode pages not on screen right now belong to no material.
     for (const t of Object.values(o.userData?.attract?.pages || {})) if (t?.isTexture) textures.add(t);
     o.geometry?.dispose();
+    // Instance matrices and colours live in their own buffers.
+    if (o.isInstancedMesh) o.dispose();
     for (const m of [].concat(o.material || [])) {
       for (const v of Object.values(m)) if (v?.isTexture) textures.add(v);
       for (const u of Object.values(m.uniforms || {})) if (u?.value?.isTexture) textures.add(u.value);
@@ -247,9 +249,8 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
   // compileAsync builds up front the ones the frames use.
   renderer.shadowMap.type = THREE.PCFShadowMap;
 
+  // Background and fog come with the room (room.js).
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(GROUND);
-  scene.fog = new THREE.Fog(GROUND, radius + 3, radius + 11);
   const environment = createEnvironment(renderer);
   scene.environment = environment;
 
@@ -263,6 +264,7 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
   const floor = new THREE.Mesh(new THREE.CircleGeometry(40, 64), new THREE.MeshStandardMaterial({
     color: '#1c1718', roughness: 0.75, roughnessMap: floorMap, metalness: 0.05, envMapIntensity: 0.6,
   }));
+  floor.name = 'floor';
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   const decal = stepUpDecal();
@@ -325,6 +327,12 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     });
     ring.add(cab);
     return cab;
+  });
+
+  // The arcade room round the ring: carpet, walls, neon, signs and the air.
+  const room = buildRoom({
+    scene, renderer, radius, floor, cabinets, colors, lampPos, reducedMotion,
+    onChange: () => { if (reducedMotion) requestRender(); },
   });
 
   // --- Camera shots --------------------------------------------------------
@@ -603,14 +611,13 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     camAnim.blend = lerp(camAnim.blendFrom, camAnim.shot === 'close' ? 1 : 0, k >= 1 ? 1 : e);
     camera.position.copy(view.pos);
     camera.lookAt(view.target);
-    // Fog hides the floor's far edge; it follows the camera so a portrait
-    // pull-back does not fog the ring itself.
-    const reach = Math.hypot(camera.position.x, camera.position.z);
-    scene.fog.near = reach - radius * 0.2;
-    scene.fog.far = reach + radius + 4;
 
     // Which cabinet is at the front, as a continuous position on the ring.
     const front = (-turnAnim.angle * count) / (2 * Math.PI);
+    // The room's fog follows the camera so a portrait pull-back does not fog
+    // the ring itself.
+    const reach = Math.hypot(camera.position.x, camera.position.z);
+    room.update(now, { reach, blend: camAnim.blend, front });
     const i0 = Math.floor(front), f = front - i0;
     const a = ((i0 % count) + count) % count, b = (a + 1) % count;
     tint.copy(colors[a]).lerp(colors[b], f);
@@ -632,7 +639,7 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     cabinets.forEach((cab, i) => {
       let d = Math.abs(i - front) % count;
       d = Math.min(d, count - d);
-      const power = d <= 1 ? lerp(1, 0.6, d) : d <= 2 ? lerp(0.6, 0.35, d - 1) : 0.35;
+      const power = screenPower(d);
       cab.userData.setPower(power);
       cab.userData.screen.material.uniforms.uFocus.value = camAnim.blend * Math.max(0, 1 - d);
       const a = attractAt(i, t, { reducedMotion, forced: forcedPage, pages: cab.userData.attract.howtoPages, clock: clocks[i] });
@@ -837,7 +844,7 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     // clamped per cabinet; null resumes the cycle), for deterministic stills
     // and tests.
     debug: {
-      scene, camera, ring, cabinets, renderer, lamp, get frames() { return frames; },
+      scene, camera, ring, cabinets, renderer, lamp, room, get frames() { return frames; },
       attract: (i) => cabinets[i]?.userData.attract.page ?? null,
       attractClock: (i) => (clocks[i] ? { ...clocks[i] } : null),
       setAttract(page, sub = 0) {

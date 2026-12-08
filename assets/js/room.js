@@ -43,6 +43,7 @@ const DUST = { count: 260, colour: '#ffe6c4' };
 // as a share of the builder's look (1). The ring, the lamp and the live
 // lights are not part of it.
 export const ROOM_LEVEL = 1;
+const LEVEL_GAMMA = 2.2;
 
 function canvasTex(size, draw, anisotropy) {
   const c = document.createElement('canvas');
@@ -453,12 +454,16 @@ export function buildRoom({ scene, renderer, radius, floor, cabinets = [], color
 
   const levels = levelTargets(group, haze, ground);
   let level = 1;
+  // The level is a step in what the eye sees: the screen's sRGB curve
+  // squeezes linear light, so the linear gain is level^LEVEL_GAMMA (1.8 is
+  // about 3.6x the light, which reads as clearly brighter; 1 is unchanged).
   function setLevel(k) {
     level = Math.max(0, Number(k) || 0);
+    const gain = level ** LEVEL_GAMMA;
     for (const { m, key, base } of levels) {
-      if (key === 'color') m.color.copy(base).multiplyScalar(level);
-      else if (key === 'emissiveIntensity') m[key] = base * level;
-      else m[key] = Math.min(1, base * level);   // an opacity
+      if (key === 'color') m.color.copy(base).multiplyScalar(gain);
+      else if (key === 'emissiveIntensity') m[key] = base * gain;
+      else m[key] = Math.min(1, base * gain);   // an opacity
     }
   }
   setLevel(ROOM_LEVEL);

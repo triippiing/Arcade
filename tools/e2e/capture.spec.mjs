@@ -62,7 +62,7 @@ test.describe('@capture', () => {
   // room level, desktop and phone, into room-check/. Only with ROOMCHECK=1:
   // CAPTURE=1 ROOMCHECK=1 npx playwright test --project=capture -g room-check
   if (process.env.ROOMCHECK) {
-    const LEVELS = [1, 1.35];
+    const LEVELS = [0.7, 1, 1.35, 1.8];
     test('room-check @capture', async ({ browser }) => {
       test.setTimeout(120000);
       const dir = join(OUT, 'room-check');

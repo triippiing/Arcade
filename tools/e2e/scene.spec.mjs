@@ -598,7 +598,7 @@ test('teardown frees the room', async ({ page }) => {
 });
 
 // The brightness checkpoint (Task 5): setLevel scales the background's
-// self-glow and air, leaves the ring cabinets alone, renders the change under
+// self-glow and air (by level^2.2, a perceptual step), leaves the ring cabinets alone, renders the change under
 // reduced motion and goes back exactly at 1.
 test('room level brightens the background only', async ({ page }) => {
   await open(page, '?reduced=1');
@@ -622,9 +622,9 @@ test('room level brightens the background only', async ({ page }) => {
     return { a, b, c: read() };
   });
   expect(got.b.level).toBe(1.35);
-  expect(got.b.poster).toBeCloseTo(got.a.poster * 1.35, 5);
-  expect(got.b.screen).toBeCloseTo(got.a.screen * 1.35, 5);
-  expect(got.b.haze).toBeCloseTo(got.a.haze * 1.35, 5);
+  expect(got.b.poster).toBeCloseTo(got.a.poster * 1.35 ** 2.2, 5);
+  expect(got.b.screen).toBeCloseTo(got.a.screen * 1.35 ** 2.2, 5);
+  expect(got.b.haze).toBeCloseTo(got.a.haze * 1.35 ** 2.2, 5);
   expect(got.b.cab).toEqual(got.a.cab);
   expect(got.b.rendered).toBe(true);
   expect(got.c).toEqual(got.a);

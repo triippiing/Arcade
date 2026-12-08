@@ -39,9 +39,12 @@ const PROPS = [
   ['upright', 1.4, 0.5, { hue: 0.02 }],
 ];
 
-// Posters nudged off the hoop scoreboards (hoops at +-0.27, y ~3).
+// [kind, offset from PI, height]. The two nearest the front sit out past the
+// hoop scoreboards (hoops at +-0.27, boards up to ~3 m) and a little higher,
+// so no board covers them in either shot.
+const POSTER_Y = 3.25;
 const POSTERS = [
-  ['sunset', -0.34], ['space', 0.34], ['racer', -0.88],
+  ['sunset', -0.4, 3.4], ['space', 0.4, 3.4], ['racer', -0.88],
   ['memphis', 0.86], ['space', -1.24], ['sunset', 1.2],
 ];
 
@@ -56,7 +59,7 @@ export function roomLayout(ringR) {
   return {
     wall,
     props: PROPS.map(([kind, off, inset, args]) => ({ kind, angle: P + off, dist: wall - inset, args })),
-    posters: POSTERS.map(([kind, off]) => ({ kind, angle: P + off, dist: wall - 0.1, y: 3.25 })),
+    posters: POSTERS.map(([kind, off, y = POSTER_Y]) => ({ kind, angle: P + off, dist: wall - 0.1, y })),
     signs: SIGNS.map(([text, colour, off, w, h]) => ({ text, colour, angle: P + off, y: 3.3, w, h })),
   };
 }

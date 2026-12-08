@@ -478,28 +478,121 @@ test('reduced motion keeps the haze still', async ({ page }) => {
   expect(await air()).toEqual(a);
 });
 
-// The strip behind the front cabinet stays clear: no wall spill reaches into
-// the quiet zone (+-0.2 rad round PI, 0.3 to 1.8 m up).
-test('wall spill stays out of the quiet zone', async ({ page }) => {
+// The strip behind the front cabinet stays clear (+-0.2 rad round PI, 0.3 to
+// 1.8 m up): no spill, glow, prop or poster reaches into it. Each mesh's
+// world-space box (per instance, for instanced meshes) gives an angular range
+// and a height range; both overlapping the strip fails, even when no vertex
+// falls inside (a one-segment patch spanning the strip). A planted probe like
+// that proves the check bites.
+test('nothing bright stays in the quiet zone', async ({ page }) => {
   await open(page, '?reduced=1');
-  const spills = await page.evaluate(async () => {
+  const found = await page.evaluate(async () => {
     const THREE = await import('three');
-    const { inQuietZone, QUIET } = await import('../../assets/js/room-layout.js');
-    const { scene } = window.scene.debug;
+    const { QUIET } = await import('../../assets/js/room-layout.js');
+    const { scene, room } = window.scene.debug;
     scene.updateMatrixWorld(true);
-    const out = [];
-    scene.traverse((o) => {
-      if (!o.name.startsWith('wall-spill')) return;
-      const pos = o.geometry.attributes.position, v = new THREE.Vector3();
-      let bad = 0;
-      for (let k = 0; k < pos.count; k++) {
-        v.fromBufferAttribute(pos, k).applyMatrix4(o.matrixWorld);
-        if (inQuietZone(Math.atan2(v.x, v.z)) && v.y > QUIET.low && v.y < QUIET.high) bad++;
+    const wrap = (a) => { let d = (a - Math.PI) % (2 * Math.PI); if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI; return d; };
+    const box = new THREE.Box3(), v = new THREE.Vector3(), m = new THREE.Matrix4();
+    // Angular and height range of a mesh's world-space box, per instance.
+    function hits(o) {
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      box.copy(o.geometry.boundingBox);
+      const count = o.isInstancedMesh ? o.count : 1;
+      for (let k = 0; k < count; k++) {
+        if (o.isInstancedMesh) { o.getMatrixAt(k, m); m.premultiply(o.matrixWorld); } else m.copy(o.matrixWorld);
+        let a0 = Infinity, a1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+        for (let c = 0; c < 8; c++) {
+          v.set(c & 1 ? box.max.x : box.min.x, c & 2 ? box.max.y : box.min.y, c & 4 ? box.max.z : box.min.z).applyMatrix4(m);
+          const d = wrap(Math.atan2(v.x, v.z));
+          a0 = Math.min(a0, d); a1 = Math.max(a1, d); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y);
+        }
+        if (a0 < QUIET.half && a1 > -QUIET.half && y0 < QUIET.high && y1 > QUIET.low) return true;
       }
-      out.push({ name: o.name, bad });
+      return false;
+    }
+    // The probe: a one-segment patch on the wall straight behind the front, 0.3 to 1.8 m.
+    const probe = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 1.5));
+    const wall = room.group.getObjectByName('room-wall');
+    if (!wall) return { probeCaught: 'no room-wall' };
+    probe.position.set(0, 1.05, -wall.geometry.parameters.radiusTop + 0.05);
+    probe.updateMatrixWorld(true);
+    const probeCaught = hits(probe);
+    const checked = [], bad = [];
+    const owner = (o) => { for (let p = o; p; p = p.parent) if (/^(prop|poster):/.test(p.name)) return p.name; return null; };
+    scene.traverse((o) => {
+      if (!o.isMesh) return;
+      const name = /^(wall-spill|floor-glow)/.test(o.name) ? o.name : owner(o);
+      if (!name) return;
+      checked.push(name);
+      if (hits(o)) bad.push(`${name}/${o.name || o.geometry.type}`);
     });
-    return out;
+    return { probeCaught, checked: checked.length, spills: checked.filter((n) => n.startsWith('wall-spill')).length, bad };
   });
-  expect(spills.length).toBeGreaterThanOrEqual(5);
-  for (const s of spills) expect(s.bad, s.name).toBe(0);
+  expect(found.probeCaught).toBe(true);
+  expect(found.spills).toBeGreaterThanOrEqual(5);
+  expect(found.checked).toBeGreaterThan(100);
+  expect(found.bad).toEqual([]);
+});
+
+// The attractions (Task 4): every prop and poster from the layout is in the
+// room, none carries a live light, and a teardown frees everything the room
+// made (shared, module-cached textures aside).
+test('room has its attractions', async ({ page }) => {
+  await open(page, '?reduced=1');
+  const got = await page.evaluate(async () => {
+    const { roomLayout } = await import('../../assets/js/room-layout.js');
+    const { room } = window.scene.debug;
+    const layout = roomLayout(2.2);  // the kinds and counts do not depend on the ring
+    const want = {};
+    for (const p of layout.props) want[`prop:${p.kind}`] = (want[`prop:${p.kind}`] ?? 0) + 1;
+    const have = {};
+    let posters = 0;
+    room.group.traverse((o) => {
+      if (o.name.startsWith('prop:')) have[o.name] = (have[o.name] ?? 0) + 1;
+      if (o.name.startsWith('poster:')) posters++;
+    });
+    return { want, have, posters };
+  });
+  expect(got.have).toEqual(got.want);
+  expect(got.posters).toBe(6);
+});
+
+test('props carry no live lights', async ({ page }) => {
+  await open(page, '?reduced=1');
+  const lit = await page.evaluate(() => {
+    const out = [];
+    let props = 0;
+    window.scene.debug.room.group.traverse((o) => {
+      if (!/^(prop|poster):/.test(o.name)) return;
+      props++;
+      o.traverse((c) => { if (c.isLight) out.push(o.name); });
+    });
+    return { props, out };
+  });
+  expect(lit.props).toBeGreaterThan(0);
+  expect(lit.out).toEqual([]);
+});
+
+test('teardown frees the room', async ({ page }) => {
+  await open(page, '?reduced=1');
+  const left = await page.evaluate(() => {
+    const { room, cabinets } = window.scene.debug;
+    const things = new Map();
+    const take = (root) => root.traverse((o) => {
+      if (o.geometry) things.set(o.geometry, `${o.name || o.type} geometry`);
+      for (const m of [].concat(o.material || [])) {
+        for (const v of Object.values(m)) if (v?.isTexture && !v.userData?.shared) things.set(v, `${o.name || o.type} texture`);
+        for (const u of Object.values(m.uniforms || {})) if (u?.value?.isTexture && !u.value.userData?.shared) things.set(u.value, `${o.name || o.type} uniform texture`);
+      }
+    });
+    take(room.group);
+    // The room's additions to the ring cabinets: contact shadows and floor glows.
+    for (const cab of cabinets) for (const c of cab.children) if (/^(contact-shadow|floor-glow)/.test(c.name)) take(c);
+    const fired = new Set();
+    for (const t of things.keys()) t.addEventListener('dispose', () => fired.add(t));
+    window.scene.dispose();
+    return { total: things.size, left: [...things].filter(([t]) => !fired.has(t)).map(([, n]) => n) };
+  });
+  expect(left.total).toBeGreaterThan(50);
+  expect(left.left).toEqual([]);
 });

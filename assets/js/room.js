@@ -8,11 +8,15 @@
 // sits on a contact shadow with its screen's colour painted on the floor in
 // front, and three live CRT lights follow the front cabinet and its two
 // neighbours. Pink and cyan rim lights, hanging haze, ground mist and dust in
-// the lamp beam make the air; under reduced motion the air stays put.
+// the lamp beam make the air; under reduced motion the air stays put. Round
+// the walls stand the other attractions and posters (props.js), each with
+// its light painted on the floor in front and, for the tall ones, on the
+// wall behind.
 import * as THREE from 'three';
 import { CABINET } from './cabinet.js';
 import { crtLightFade, screenPower } from './carousel-state.js';
 import { bandSpill, contactShadow, floorGlow, wallSpill } from './glow.js';
+import { buildPoster, buildProp } from './props.js';
 import { QUIET, fogDensity, inQuietZone, roomLayout } from './room-layout.js';
 import { seeded } from './rng.js';
 
@@ -23,6 +27,7 @@ const CARPET_SEED = 1983;
 const NEON = ['#ff3fa4', '#2ee6ff', '#ffe23a', '#8b5cff', '#3dff8a'];
 const MAT = { w: 0.9, h: 0.45, y: 0.003 };   // STEP UP mat: dark rubber just under the decal
 const AIR_SEED = 1985;
+const PROP_SEED = 1981;        // each prop and poster draws from its own stream, PROP_SEED + its index
 // Live CRT light (the spike's): just below and in front of the screen.
 const CRT_LIGHT = { intensity: 1.8, distance: 2.4, decay: 1.6, drop: 0.15, forward: 0.55 };
 const SCREEN_TINT = '#bcd4ff';  // a CRT's light is bluer than its picture
@@ -266,11 +271,34 @@ function dust(rnd, lampPos, footZ) {
 
 // Lift a wall patch spanning angles [a0, a1] and heights [y0, y1] clear of
 // the quiet zone: where it would reach into the strip, its bottom moves up
-// to the strip's top.
+// to the strip's top. null when nothing of it is left above the strip.
 function clearOfQuiet(a0, a1, y0, y1) {
   const crosses = inQuietZone(a0) || inQuietZone(a1) || (a0 < Math.PI && a1 > Math.PI);
-  if (crosses && y0 < QUIET.high && y1 > QUIET.low) y0 = Math.min(y1, QUIET.high + 0.02);
-  return [y0, y1];
+  if (crosses && y0 < QUIET.high && y1 > QUIET.low) y0 = QUIET.high + 0.02;
+  return y1 - y0 > 0.05 ? [y0, y1] : null;
+}
+
+// A soft spill on the wall (radius R) centred at angle, w wide, from y0 to
+// y1, clear of the quiet zone; null when the quiet zone leaves none of it.
+function spillOnWall(R, angle, colour, w, y0, y1, strength, name) {
+  const r = R - 0.05, half = w / 2 / r;
+  const ys = clearOfQuiet(angle - half, angle + half, y0, y1);
+  if (!ys) return null;
+  const spill = wallSpill(colour, w, ys[1] - ys[0], strength, { bend: r });
+  const sy = (ys[0] + ys[1]) / 2;
+  spill.position.set(r * Math.sin(angle), sy, r * Math.cos(angle));
+  spill.lookAt(0, sy, 0);
+  spill.name = name;
+  return spill;
+}
+
+// Stand obj at angle (0 = toward the front camera) and distance d, at height
+// y, facing the room's centre; it does not move again.
+function place(obj, angle, d, y = 0) {
+  obj.position.set(d * Math.sin(angle), y, d * Math.cos(angle));
+  obj.lookAt(0, y, 0);
+  obj.traverse((o) => { o.updateMatrix(); o.matrixAutoUpdate = false; });
+  return obj;
 }
 
 export function buildRoom({ scene, renderer, radius, floor, cabinets = [], colors = [], lampPos, reducedMotion = false }) {
@@ -299,6 +327,7 @@ export function buildRoom({ scene, renderer, radius, floor, cabinets = [], color
   panel.repeat.set(70, 2);
   const wall = new THREE.Mesh(new THREE.CylinderGeometry(R, R, WALL_H, 96, 1, true),
     new THREE.MeshStandardMaterial({ map: panel, side: THREE.BackSide, roughness: 0.8 }));
+  wall.name = 'room-wall';
   wall.position.y = WALL_H / 2;
   const ceiling = new THREE.Mesh(new THREE.CircleGeometry(R, 64),
     new THREE.MeshStandardMaterial({ color: '#08060a', roughness: 1 }));
@@ -315,15 +344,22 @@ export function buildRoom({ scene, renderer, radius, floor, cabinets = [], color
     sign.lookAt(0, y, 0);
     group.add(sign);
     // Its glow on the wall behind, kept out of the quiet zone.
-    const sw = w * 1.35, half = sw / 2 / (R - 0.05);
-    const [y0, y1] = clearOfQuiet(angle - half, angle + half, y - h * 0.8, y + h * 0.8);
-    const spill = wallSpill(colour, sw, y1 - y0, 0.25, { bend: R - 0.05 });
-    const sy = (y0 + y1) / 2;
-    spill.position.set((R - 0.05) * Math.sin(angle), sy, (R - 0.05) * Math.cos(angle));
-    spill.lookAt(0, sy, 0);
-    spill.name = `wall-spill-${text.toLowerCase().replace(/\s+/g, '-')}`;
-    group.add(spill);
+    const spill = spillOnWall(R, angle, colour, w * 1.35, y - h * 0.8, y + h * 0.8, 0.25,
+      `wall-spill-${text.toLowerCase().replace(/\s+/g, '-')}`);
+    if (spill) group.add(spill);
   }
+
+  // The other attractions and the posters, each from its own seeded stream.
+  let seed = PROP_SEED;
+  for (const { kind, angle, dist, args } of layout.props) {
+    const prop = place(buildProp(kind, args, seeded(seed++)), angle, dist);
+    group.add(prop);
+    // A tall one's light on the wall behind it.
+    const s = prop.userData.spill;
+    const spill = s && spillOnWall(R, angle, s.colour, s.w, s.y0, s.y1, s.strength, `wall-spill-${kind}`);
+    if (spill) group.add(spill);
+  }
+  for (const { kind, angle, dist, y } of layout.posters) group.add(place(buildPoster(kind, seeded(seed++)), angle, dist, y));
 
   // STEP UP sits on a plain dark rubber mat, so the confetti does not fight it.
   const decal = scene.getObjectByName('step-up');
@@ -387,6 +423,7 @@ export function buildRoom({ scene, renderer, radius, floor, cabinets = [], color
   scene.add(group);
 
   const count = cabinets.length;
+  const near = [-1, -1, -1];  // the cabinets the CRT lights follow this frame
   const ringDistance = (i, front) => {
     const d = Math.abs(i - front) % count;
     return Math.min(d, count - d);
@@ -406,10 +443,14 @@ export function buildRoom({ scene, renderer, radius, floor, cabinets = [], color
       glows.forEach((g, i) => g.material.color.copy(glowBase[i]).multiplyScalar(screenPower(ringDistance(i, front))));
       // round(front) and its two neighbours, each once (a ring of 1 or 2 has fewer).
       const r = Math.round(front);
-      const near = [...new Set([r - 1, r, r + 1].map((i) => ((i % count) + count) % count))];
+      let n = 0;
+      for (let k = -1; k <= 1; k++) {
+        const i = (((r + k) % count) + count) % count;
+        if (!(n > 0 && near[0] === i) && !(n > 1 && near[1] === i)) near[n++] = i;
+      }
       crt.forEach((l, k) => {
-        const i = near[k];
-        if (i === undefined) { l.intensity = 0; return; }
+        const i = k < n ? near[k] : -1;
+        if (i < 0) { l.intensity = 0; return; }
         const cab = cabinets[i];
         cab.updateWorldMatrix(true, false);
         l.position.copy(crtOffset).applyMatrix4(cab.matrixWorld);

@@ -64,19 +64,14 @@ test.describe('@capture', () => {
       recordVideo: { dir: join(OUT, '.video'), size: { width: 1920, height: 1080 } },
     });
     const page = await ctx.newPage();
-    // A real navigation would leave the page (an aborted one shows an error
-    // page), so the launch timer is swallowed: the press shows, the page stays,
-    // and pageshow re-arms the controls the way a back-navigation would.
+    // A real navigation would leave the page, so the launch only records its
+    // URL (__arcade.debug.noLaunch): the press shows, the page stays, and a
+    // pageshow re-arms the controls the way a back-navigation would. Any
+    // games/** navigation that still slips through is aborted.
     await page.route('**/games/**', (r) => (r.request().isNavigationRequest() ? r.abort() : r.continue()));
-    await page.addInitScript(() => {
-      const st = window.setTimeout.bind(window);
-      window.setTimeout = (fn, ms, ...a) => {
-        if (ms === 160 && /location\.assign/.test(String(fn))) return st(() => window.dispatchEvent(new Event('pageshow')), 900);
-        return st(fn, ms, ...a);
-      };
-    });
     const t0 = Date.now();
     await boot(page);
+    await page.evaluate(() => { window.__arcade.debug.noLaunch = true; });
     // Keep-from marker: everything before this is loading and gets trimmed.
     const keepFrom = (Date.now() - t0) / 1000;
     const wait = (ms) => page.waitForTimeout(ms);
@@ -127,7 +122,9 @@ test.describe('@capture', () => {
     mark('howto done');
     await clickPart('stick', 0.8); await wait(1700); // joystick right: next game
     mark('stick done');
-    await clickPart('start'); await wait(1300);      // START presses (navigation aborted)
+    await clickPart('start'); await wait(900);       // START presses (no navigation)
+    await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+    await wait(400);
     mark('start done');
     await clickPart('back'); await wait(1000);       // BACK to the ring
     mark('end');

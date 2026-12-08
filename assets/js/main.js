@@ -15,7 +15,10 @@ const DRAG_PX = 40;   // horizontal travel that counts as a swipe
 const TAP_PX = 10;    // more travel than this is not a tap
 const LAUNCH_MS = 160; // a launch waits this long, so the press shows first
 
-window.__arcade = { ready: false, state: null, lastAction: null, frontIndex: () => null, pickAt: () => null };
+// Test hooks. debug.noLaunch (set once ready) makes a launch only record its
+// URL in `launched` and stay launching until the next pageshow, as if the game
+// had been opened and left with the browser's Back.
+window.__arcade = { ready: false, state: null, lastAction: null, launched: null, frontIndex: () => null, pickAt: () => null };
 
 // three r186 renders with WebGL 2 only: a WebGL 1-only browser gets the list.
 function webglAvailable() {
@@ -124,7 +127,7 @@ async function boot() {
   // --- State changes ---------------------------------------------------------
 
   function apply(next) {
-    if (!alive) return;
+    if (!alive || launching) return;
     const prevShot = state.shot;
     const focused = document.activeElement;
     state = next;
@@ -134,9 +137,9 @@ async function boot() {
     root.classList.toggle('shot-close', close);
     const g = games[state.index];
     renderInfo(g);
-    els.announce.textContent = close ? `${g.title}. Press Enter to play.` : g.title;
+    els.announce.textContent = close ? `${g.title}. Play is next.` : g.title;
     // Step up and Back come and go with the shot: Step up hands focus to
-    // Play (so Enter plays next, as the announcement says), Back to Step up.
+    // Play (so it is next, as the announcement says), Back to Step up.
     if (prevShot !== state.shot) {
       if (focused === els.stepup && close) els.play.focus();
       if (focused === els.back && !close) els.stepup.focus();
@@ -159,8 +162,17 @@ async function boot() {
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
     const t = e.target;
     if (t?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
+    // Nothing else happens once a game is launching.
+    if (launching) { e.preventDefault(); return; }
     const active = document.activeElement;
     const onPage = !active || active === document.body || active === stage;
+    // Stepped up, Space on Play or a game link plays, as Enter does.
+    const playLink = active === els.play || gameLinks.includes(active);
+    if (e.key === ' ' && playLink && state.shot === 'close') {
+      e.preventDefault();
+      if (!e.repeat) act('play');
+      return;
+    }
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       if (single) return;
       e.preventDefault();
@@ -188,6 +200,7 @@ async function boot() {
     if (!press || e.pointerId !== press.id) return;
     const dx = e.clientX - press.x, dy = e.clientY - press.y;
     press = null;
+    if (launching) return;
     if (Math.abs(dx) >= DRAG_PX && Math.abs(dx) > Math.abs(dy)) {
       apply(turn(state, dx < 0 ? 1 : -1));
     } else if (Math.hypot(dx, dy) <= TAP_PX) {
@@ -197,8 +210,8 @@ async function boot() {
 
   // In the close shot a tap works the front cabinet's controls; a tap on the
   // cabinet off every control does nothing; a tap off the cabinet goes back.
-  // In the ring shot a tap on a side cabinet turns to it and on the front one
-  // steps up.
+  // In the ring shot a tap on a side cabinet turns to it, and on the front one
+  // or the STEP UP decal in front of it steps up.
   function tap(x, y) {
     if (state.shot === 'close') {
       const action = scene.pickControl(x, y);
@@ -207,7 +220,10 @@ async function boot() {
       return;
     }
     const i = scene.pickAt(x, y);
-    if (i === null) return;
+    if (i === null) {
+      if (scene.hitsDecal(x, y)) apply(stepUp(state));
+      return;
+    }
     apply(i === state.index ? stepUp(state) : goTo(state, i));
   }
 
@@ -227,7 +243,10 @@ async function boot() {
   function launch() {
     launching = true;
     const href = els.play.href;
-    setTimeout(() => window.location.assign(href), LAUNCH_MS);
+    setTimeout(() => {
+      if (window.__arcade.debug?.noLaunch) window.__arcade.launched = href;
+      else window.location.assign(href);
+    }, LAUNCH_MS);
   }
   // Coming back from a game through the history restores this page as it was.
   on(window, 'pageshow', () => { launching = false; });
@@ -244,7 +263,9 @@ async function boot() {
     hoverFrame = 0;
     if (!alive || !hoverAt) return;
     const { x, y } = hoverAt;
-    const live = state.shot === 'close' ? scene.pickControl(x, y, { remember: false }) !== null : scene.pickAt(x, y) !== null;
+    const live = state.shot === 'close'
+      ? scene.pickControl(x, y, { remember: false }) !== null
+      : scene.pickAt(x, y) !== null || scene.hitsDecal(x, y);
     canvas.style.cursor = live ? 'pointer' : '';
   }
 
@@ -312,6 +333,7 @@ async function boot() {
     pickAt: (x, y) => (alive ? scene.pickAt(x, y) : null),
     pickControl: (x, y) => (alive ? scene.pickControl(x, y) : null),
     press: (action) => { if (alive) scene.press(action); },
+    launchDelay: LAUNCH_MS,
     debug: scene.debug,   // test-only: camera, ring, cabinets
   });
 }

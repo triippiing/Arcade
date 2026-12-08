@@ -63,8 +63,8 @@ game's picture and a HOW TO PLAY page (title, New badge, blurb, controls and
 PRESS START).
 
 - In the ring: swipe or drag to turn it, tap a side cabinet to bring it round,
-  and tap the front cabinet (it stands on a lit STEP UP decal) to step up to
-  eye level with it.
+  and tap the front cabinet or the lit STEP UP decal in front of it to step up
+  to eye level with it.
 - Stepped up: START, the screen or the coin slot plays the game, BACK returns
   to the ring, and the joystick's left and right move to the previous or next
   game without leaving the close shot.
@@ -73,8 +73,8 @@ PRESS START).
 
 The page's own text stays in the DOM for screen readers, visually hidden: the
 tab title and an `h1` say Arcade, the game list is there as real links, and a
-live region names the front game (and, stepped up, says "Press Enter to
-play."). Tab reaches Previous, Next, Play, Step up and Back, and each shows,
+live region names the front game (and, stepped up, says "Play is next.").
+Tab reaches Previous, Next, Play, Step up and Back, and each shows,
 while focused, as a small labelled chip by the matching cabinet control.
 Tabbing into the game list turns the ring to each game in turn.
 

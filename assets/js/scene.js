@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { CABINET, buildCabinet } from './cabinet.js';
 import { floorRoughness, loadCover, stepUpTexture, toColor } from './textures.js';
-import { attractAt, nextAttractSwitch, ringAngle, ringRadius } from './carousel-state.js';
+import { ATTRACT, attractAt, nextAttractSwitch, retimeAttract, ringAngle, ringRadius } from './carousel-state.js';
 
 const GROUND = '#141113';
 const WARM = new THREE.Color('#ffe7cc');
@@ -195,7 +195,8 @@ export function createEnvironment(renderer) {
 }
 
 // The lit floor decal in front of the front cabinet: STEP UP, so a first
-// visit knows the front cabinet takes a tap. Fixed to the room, not the ring.
+// visit knows the front cabinet takes a tap. A tap on it steps up too. Fixed
+// to the room, not the ring.
 function stepUpDecal() {
   const tex = stepUpTexture();
   const mat = new THREE.MeshBasicMaterial({
@@ -206,7 +207,6 @@ function stepUpDecal() {
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
   m.name = 'step-up';
   m.rotation.x = -Math.PI / 2;
-  m.raycast = () => {};
   return m;
 }
 
@@ -242,7 +242,10 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  // three r186 renders PCFSoftShadowMap as PCFShadowMap (with a warning) once
+  // the first shadow is drawn; asking for it directly keeps the shaders that
+  // compileAsync builds up front the ones the frames use.
+  renderer.shadowMap.type = THREE.PCFShadowMap;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(GROUND);
@@ -561,6 +564,20 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
 
   // Attract mode: null cycles; 'cover' or 'howto' holds every CRT on that page.
   let forcedPage = null, forcedSub = 0;
+  // Each cabinet's attract clock. Stepped up, the front cabinet's how-to pages
+  // hold longer (ATTRACT.closeHowto), so they can be read; the others keep the
+  // ring's timing. Retimed where the switch happens, so no page jumps.
+  const clocks = cabinets.map(() => ({ howto: ATTRACT.howto, offset: 0 }));
+  function retimeClocks(t) {
+    let changed = false;
+    cabinets.forEach((cab, i) => {
+      const howto = camAnim.shot === 'close' && i === frontIndex ? ATTRACT.closeHowto : ATTRACT.howto;
+      if (clocks[i].howto === howto) return;
+      clocks[i] = retimeAttract(i, t, cab.userData.attract.howtoPages, clocks[i], howto);
+      changed = true;
+    });
+    return changed;
+  }
   const tint = new THREE.Color();
   function update(now) {
     // Ring.
@@ -611,13 +628,14 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     }
 
     const t = now / 1000;
+    if (retimeClocks(t)) armAttract();
     cabinets.forEach((cab, i) => {
       let d = Math.abs(i - front) % count;
       d = Math.min(d, count - d);
       const power = d <= 1 ? lerp(1, 0.6, d) : d <= 2 ? lerp(0.6, 0.35, d - 1) : 0.35;
       cab.userData.setPower(power);
       cab.userData.screen.material.uniforms.uFocus.value = camAnim.blend * Math.max(0, 1 - d);
-      const a = attractAt(i, t, { reducedMotion, forced: forcedPage, pages: cab.userData.attract.howtoPages });
+      const a = attractAt(i, t, { reducedMotion, forced: forcedPage, pages: cab.userData.attract.howtoPages, clock: clocks[i] });
       cab.userData.attract.set(a.page, forcedPage ? forcedSub : a.sub, a.roll);
       cab.userData.tick(t);
     });
@@ -648,7 +666,7 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     clearTimeout(attractTimer);
     attractTimer = 0;
     if (!reducedMotion || forcedPage || !viewable()) return;
-    const wait = nextAttractSwitch(performance.now() / 1000, count, cabinets.map((c) => c.userData.attract.howtoPages));
+    const wait = nextAttractSwitch(performance.now() / 1000, count, cabinets.map((c) => c.userData.attract.howtoPages), clocks);
     attractTimer = setTimeout(() => { attractTimer = 0; requestRender(); armAttract(); }, wait * 1000 + 30);
   }
   function schedule() {
@@ -664,6 +682,18 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
       schedule();
     })
     : null;
+
+  // Before the first frame (the page shows the canvas once this resolves):
+  // upload every attract page, so a CRT's first switch to HOW TO PLAY does
+  // not stall on a texture upload, and compile every shader the room needs
+  // (in parallel where the browser can), so the first frames do not hitch.
+  for (const cab of cabinets) {
+    for (const t of Object.values(cab.userData.attract.pages)) if (t?.isTexture) renderer.initTexture(t);
+  }
+  // (compileAsync warns where the parallel-compile extension is missing, as
+  // in Safari; there it would compile in turn anyway.)
+  if (renderer.compileAsync && renderer.extensions.has('KHR_parallel_shader_compile')) await renderer.compileAsync(scene, camera);
+  else renderer.compile(scene, camera);
   io?.observe(canvas);
 
   resize();
@@ -779,11 +809,12 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
       for (let o = hit?.object; o; o = o.parent) if (o.userData?.gameIndex !== undefined) return o.userData.gameIndex;
       return null;
     },
-    // True when the point lands on the front cabinet's CRT glass (its halo
-    // and the rest of the cabinet do not count).
-    hitsScreen(clientX, clientY) {
-      if (!aim(clientX, clientY)) return false;
-      return raycaster.intersectObject(cabinets[frontIndex].userData.screen, false).length > 0;
+    // Ring shot: whether a client point lands on the STEP UP decal (a
+    // cabinet in front of it wins: check pickAt first).
+    hitsDecal(clientX, clientY) {
+      if (camAnim.shot !== 'ring' || !aim(clientX, clientY)) return false;
+      decal.updateWorldMatrix(true, false);
+      return raycaster.intersectObject(decal, false).length > 0;
     },
     onLost(fn) { lost.push(fn); },
     dispose() {
@@ -800,13 +831,15 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
       lost.length = 0;
     },
     // Test-only. frames counts renders, so tests can see the loop idle.
-    // attract(i) is cabinet i's page as last drawn; setAttract('cover' |
+    // attract(i) is cabinet i's page as last drawn, attractClock(i) its
+    // clock ({ howto, offset }); setAttract('cover' |
     // 'howto', sub) holds every CRT on a page (how-to page `sub`, from 0;
     // clamped per cabinet; null resumes the cycle), for deterministic stills
     // and tests.
     debug: {
       scene, camera, ring, cabinets, renderer, lamp, get frames() { return frames; },
       attract: (i) => cabinets[i]?.userData.attract.page ?? null,
+      attractClock: (i) => (clocks[i] ? { ...clocks[i] } : null),
       setAttract(page, sub = 0) {
         forcedPage = page === 'cover' || page === 'howto' ? page : null;
         forcedSub = Math.max(0, Math.floor(Number(sub) || 0));

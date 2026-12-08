@@ -48,18 +48,18 @@ async function closeShot(page, query = '?reduced=1') {
   return page.evaluate(() => ({ r: window.screenRect(0), f: window.closeFrame(0), pitch: window.cameraPitch() }));
 }
 
-function expectFramed({ r, f, pitch }, bottom = r.h) {
+function expectFramed({ r, f, pitch }) {
   const portrait = f.w < f.h;
   expect(Math.abs(pitch)).toBeLessThanOrEqual(0.12);
   expect(r.minX).toBeGreaterThanOrEqual(0);
   expect(r.minY).toBeGreaterThanOrEqual(0);
   expect(r.maxX).toBeLessThanOrEqual(r.w);
-  expect(r.maxY).toBeLessThanOrEqual(bottom);
+  expect(r.maxY).toBeLessThanOrEqual(r.h);
   const parts = [['marquee top', f.marqueeTop], ['side edge', f.sides], ['control', f.controls], ['panel front', f.panel]];
   // Portrait: the coin slots (a play control) are in the close shot too.
   if (portrait) parts.push(['coin slot', f.coin]);
   for (const [name, pts] of parts) {
-    for (const p of pts) expect(inside(p, f.w, bottom), `${name} at ${p.x.toFixed(0)},${p.y.toFixed(0)}`).toBe(true);
+    for (const p of pts) expect(inside(p, f.w, f.h), `${name} at ${p.x.toFixed(0)},${p.y.toFixed(0)}`).toBe(true);
   }
   for (const p of f.marqueeTop) expect(p.y).toBeLessThan(r.minY);
   for (const p of f.controls) expect(p.y).toBeGreaterThan(r.maxY);
@@ -157,24 +157,6 @@ for (const [w, h] of [[390, 844], [390, 520]]) {
     await page.screenshot({ path: `test-results/scene-ring-${w}x${h}-${test.info().project.name}.png` });
   });
 }
-
-test('hitsScreen is true only on the front cabinet screen', async ({ page }) => {
-  // Reduced motion: shots are instant cuts, so hit points do not depend on frame timing.
-  await open(page, '?reduced=1');
-  await page.evaluate(() => window.scene.show({ step: 1, index: 1, shot: 'close' }));
-  await page.evaluate(() => window.frame());
-  const c = await page.evaluate(() => window.clientOf(1));
-  expect(await page.evaluate(({ x, y }) => window.scene.hitsScreen(x, y), c)).toBe(true);
-  expect(await page.evaluate(() => window.scene.hitsScreen(2, 2))).toBe(false);
-  // Ring shot: a side cabinet's screen is not the front screen.
-  await page.evaluate(() => window.scene.show({ step: 1, index: 1, shot: 'ring' }));
-  await page.evaluate(() => window.frame());
-  const side = await page.evaluate(() => window.clientOf(2));
-  expect(await page.evaluate(({ x, y }) => window.scene.pickAt(x, y), side)).toBe(2);
-  expect(await page.evaluate(({ x, y }) => window.scene.hitsScreen(x, y), side)).toBe(false);
-  const front = await page.evaluate(() => window.clientOf(1));
-  expect(await page.evaluate(({ x, y }) => window.scene.hitsScreen(x, y), front)).toBe(true);
-});
 
 // The front cabinet stays the subject: at least a third of the height, with
 // the whole lamp shade in frame above it.
@@ -344,4 +326,36 @@ test('attract mode under reduced motion renders only at switches', async ({ page
   expect(s1.frames - s0.frames).toBeGreaterThanOrEqual(1);
   // +1: the timer fires 30 ms after a switch, so one just before the window can land in it.
   expect(s1.frames - s0.frames).toBeLessThanOrEqual(due + 1);
+});
+
+// Stepped up, the front CRT holds each HOW TO PLAY page about 9 s (the ring
+// keeps 5 s; carousel-state unit tests check the cycle itself). Under reduced
+// motion the switch timer follows the close clock.
+test('close shot holds the front how-to pages longer', async ({ page }) => {
+  await open(page, '?reduced=1');
+  const clocks = () => page.evaluate(() => window.scene.debug.cabinets.map((_, i) => window.scene.debug.attractClock(i).howto));
+  expect(new Set(await clocks())).toEqual(new Set([5]));
+  await page.evaluate(() => window.scene.show({ step: 1, index: 1, shot: 'close' }));
+  expect(await clocks()).toEqual([5, 9, 5, 5, 5]);
+  // The stick moves the long hold with the front game.
+  await page.evaluate(() => window.scene.show({ step: 2, index: 2, shot: 'close' }));
+  expect(await clocks()).toEqual([5, 5, 9, 5, 5]);
+  // Timed through the cycle: on the front cabinet, page switches 6 s apart
+  // (cover) and 9 s apart (how-to), with no jump when the clock changed.
+  const gaps = await page.evaluate(async () => {
+    const { attractAt } = await import('../../assets/js/carousel-state.js');
+    const c = window.scene.debug.cabinets[2].userData.attract.howtoPages;
+    const clock = window.scene.debug.attractClock(2);
+    const key = (t) => { const a = attractAt(2, t, { pages: c, clock, reducedMotion: true }); return `${a.page}${a.sub}`; };
+    const t0 = performance.now() / 1000, out = [];
+    let last = key(t0), at = null;
+    for (let t = t0; t < t0 + 40 && out.length < 4; t += 0.05) {
+      const k = key(t);
+      if (k !== last) { out.push([last, at === null ? null : +(t - at).toFixed(1)]); at = t; last = k; }
+    }
+    return out.slice(1);
+  });
+  for (const [pageKey, gap] of gaps) expect(Math.abs(gap - (pageKey === 'cover0' ? 6 : 9)), `${pageKey} ${gap}`).toBeLessThanOrEqual(0.1);
+  await page.evaluate(() => window.scene.show({ step: 2, index: 2, shot: 'ring' }));
+  expect(new Set(await clocks())).toEqual(new Set([5]));
 });

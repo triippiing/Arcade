@@ -247,11 +247,14 @@ function addPickProxies({ stick, start, back }, coin) {
   coin.add(box);
 }
 
-// Glossy moulded plastic: a hard clear skin over the colour. Emissive starts
-// off; a pressed button lights by raising emissiveIntensity.
+// Glossy moulded plastic. Emissive starts off; a pressed button lights by
+// raising emissiveIntensity. Only the cabinet paint has a real clear coat
+// (MeshPhysicalMaterial, the costly shader on phones): small glossy parts are
+// standard materials, smoother and reflecting a little more of the room to
+// read the same.
 function glossyPlastic(color) {
-  return new THREE.MeshPhysicalMaterial({
-    color, roughness: 0.24, clearcoat: 1, clearcoatRoughness: 0.06,
+  return new THREE.MeshStandardMaterial({
+    color, roughness: 0.11, envMapIntensity: 2.2,
     emissive: color, emissiveIntensity: 0,
   });
 }
@@ -267,11 +270,11 @@ export function buildCabinet({ color, marquee, cover = null, monogram = '', redu
     clearcoat: 0.6, clearcoatRoughness: 0.14, clearcoatNormalMap: orangePeelNormal(),
     clearcoatNormalScale: new THREE.Vector2(peel, peel),
   });
-  const trim = new THREE.MeshPhysicalMaterial({ color: PALETTE.trim, roughness: 0.32, clearcoat: 0.5, clearcoatRoughness: 0.2 });
+  const trim = new THREE.MeshStandardMaterial({ color: PALETTE.trim, roughness: 0.3, envMapIntensity: 2.6 });
   const black = new THREE.MeshStandardMaterial({ color: PALETTE.black, roughness: 0.55 });
   const steel = new THREE.MeshStandardMaterial({ color: PALETTE.steel, roughness: 0.34, metalness: 0.85 });
   const chrome = new THREE.MeshStandardMaterial({ color: PALETTE.chrome, roughness: 0.1, metalness: 1 });
-  const bezelMat = new THREE.MeshPhysicalMaterial({ color: PALETTE.bezel, roughness: 0.3, clearcoat: 0.4, clearcoatRoughness: 0.12 });
+  const bezelMat = new THREE.MeshStandardMaterial({ color: PALETTE.bezel, roughness: 0.27, envMapIntensity: 2.2 });
   const slotMats = {
     glow: new THREE.MeshStandardMaterial({ color: PALETTE.slot, emissive: PALETTE.slot, emissiveIntensity: 1.8 }),
     slit: new THREE.MeshBasicMaterial({ color: '#120604' }),
@@ -330,8 +333,8 @@ export function buildCabinet({ color, marquee, cover = null, monogram = '', redu
   cardTex.userData = { kind: 'card', capHeightPx: printed.capHeightPx };
   const CARD_X0 = -0.1, CARD_X1 = OW / 2 - 0.008, CARD_W = CARD_X1 - CARD_X0;
   const CARD_H = (CARD_W * HOW_TO_CARD.h) / HOW_TO_CARD.w;
-  const card = mesh(new THREE.PlaneGeometry(CARD_W, CARD_H), new THREE.MeshPhysicalMaterial({
-    map: cardTex, roughness: 0.6, clearcoat: 0.35, clearcoatRoughness: 0.15,
+  const card = mesh(new THREE.PlaneGeometry(CARD_W, CARD_H), new THREE.MeshStandardMaterial({
+    map: cardTex, roughness: 0.4, envMapIntensity: 1.2,
     polygonOffset: true, polygonOffsetFactor: -2,
   }), false);
   card.name = 'how-to-play';
@@ -360,7 +363,7 @@ export function buildCabinet({ color, marquee, cover = null, monogram = '', redu
   screen.name = 'screen';
   // The tube's front glass: reflections only (black, added on top), so the
   // room shows in it at a glancing angle without greying the picture.
-  const reflection = new THREE.Mesh(glass, new THREE.MeshPhysicalMaterial({
+  const reflection = new THREE.Mesh(glass, new THREE.MeshStandardMaterial({
     color: 0x000000, roughness: 0.05, metalness: 0, envMapIntensity: 0.8,
     transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -1,

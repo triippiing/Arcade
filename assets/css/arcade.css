@@ -283,10 +283,9 @@ main { padding-top: 2.5rem; }
   height: 100%;
   opacity: 0;
   /* main.js shows a pointer over what a click works (cabinets, controls).
-     Horizontal swipes turn the ring; the page does not scroll. Pinch zoom
-     stays with the browser where pinch-zoom is understood. */
-  touch-action: pan-y;
-  touch-action: pan-y pinch-zoom;
+     Nothing scrolls, so every one-finger swipe (mostly vertical ones too)
+     comes to the page to turn the ring; pinch zoom stays with the browser. */
+  touch-action: pinch-zoom;
   -webkit-tap-highlight-color: transparent;
 }
 

@@ -121,7 +121,7 @@ test('step up and back', async ({ page }) => {
   const errors = await open(page);
   await activate(page, '#stepup');
   await expect(page.locator('html')).toHaveClass(/\bshot-close\b/);
-  await expect(page.locator('#announce')).toHaveText(/\. Press Enter to play\.$/);
+  await expect(page.locator('#announce')).toHaveText(/\. Play is next\.$/);
   await expect(page.locator('#back')).toBeAttached();
   await page.keyboard.press('Escape');
   await expect(page.locator('html')).not.toHaveClass(/\bshot-close\b/);
@@ -143,7 +143,7 @@ test('turn while stepped up stays close', async ({ page }) => {
   await page.keyboard.press('ArrowRight');
   expect(await isClose(page)).toBe(true);
   await expect(title(page)).toHaveText('Mini Golf');
-  await expect(page.locator('#announce')).toHaveText('Mini Golf. Press Enter to play.');
+  await expect(page.locator('#announce')).toHaveText('Mini Golf. Play is next.');
   expect(errors).toEqual([]);
 });
 
@@ -527,7 +527,7 @@ test('stick right moves to the next game, stick left wraps back, both stay close
   expect(await page.evaluate(() => window.__arcade.lastAction)).toBe('next');
   expect(await isClose(page)).toBe(true);
   await expect(title(page)).toHaveText('Mini Golf');
-  await expect(page.locator('#announce')).toHaveText('Mini Golf. Press Enter to play.');
+  await expect(page.locator('#announce')).toHaveText('Mini Golf. Play is next.');
   await settle(page);
   // The marquee in front is the new game's.
   expect(await page.evaluate(() => window.__arcade.frontIndex())).toBe(1);
@@ -538,7 +538,7 @@ test('stick right moves to the next game, stick left wraps back, both stay close
   expect(await page.evaluate(() => window.__arcade.lastAction)).toBe('prev');
   expect(await page.evaluate(() => window.__arcade.state.index)).toBe(4);
   expect(await isClose(page)).toBe(true);
-  await expect(page.locator('#announce')).toHaveText(/\. Press Enter to play\.$/);
+  await expect(page.locator('#announce')).toHaveText(/\. Play is next\.$/);
   expect(errors).toEqual([]);
 });
 
@@ -554,7 +554,7 @@ test('rapid joystick moves stay in sync', async ({ page }) => {
   expect(await page.evaluate(() => window.__arcade.state.index)).toBe(3);
   expect(await isClose(page)).toBe(true);
   await expect(title(page)).toHaveText('Apple Bobbing');
-  await expect(page.locator('#announce')).toHaveText('Apple Bobbing. Press Enter to play.');
+  await expect(page.locator('#announce')).toHaveText('Apple Bobbing. Play is next.');
   await page.waitForTimeout(1500);
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
   expect(await page.evaluate(() => window.__arcade.frontIndex())).toBe(3);
@@ -814,10 +814,14 @@ test('keyboard reaches every control with visible focus', async ({ page }) => {
   expect(c.area).toBeGreaterThan(200);
   expect(near(c, await partPoint(page, 'start')), 'Play chip by START').toBe(true);
   // Close shot: back by BACK, previous and next by the stick.
-  const stick = await partPoint(page, 'stick');
   for (const [id, part] of [['back', 'back'], ['prev', 'stick'], ['next', 'stick']]) {
     await page.evaluate(() => document.activeElement?.blur());
-    c = await tabTo(page, id);
+    await tabTo(page, id);
+    // Tabbing through the game list turns the ring: let the turn land (the
+    // chip follows the stick while it slides).
+    await settle(page);
+    c = await focusChip(page);
+    const stick = await partPoint(page, 'stick');
     expect(c.area, id).toBeGreaterThan(200);
     expect(c.inView, `${id} in view`).toBe(true);
     expect(c.ring, `${id} focus ring`).toBe(true);
@@ -872,7 +876,7 @@ test('screen readers get the game list as links, and the live region names the f
   await page.keyboard.press('ArrowRight');
   await expect(page.locator('#announce')).toHaveText('Mini Golf');
   await page.keyboard.press('Enter');
-  await expect(page.locator('#announce')).toHaveText('Mini Golf. Press Enter to play.');
+  await expect(page.locator('#announce')).toHaveText('Mini Golf. Play is next.');
   // Tabbing to a game in the list turns the ring to it, with its chip in view.
   await page.evaluate(() => document.activeElement?.blur());
   const c = await tabTo(page, 'game:apple-bobbing');
@@ -957,4 +961,80 @@ test('close-shot tab order runs left to right', async ({ page }) => {
     order.push((await focusChip(page)).id);
   }
   expect(order).toEqual(['prev', 'next', 'info-play', 'back']);
+});
+
+// --- Final review fixes --------------------------------------------------------
+
+// The STEP UP decal on the floor in front of the front cabinet, as a client point.
+const decalPoint = (page) => page.evaluate(() => {
+  const { camera, scene } = window.__arcade.debug;
+  const decal = scene.getObjectByName('step-up');
+  const r = document.getElementById('scene').getBoundingClientRect();
+  camera.updateMatrixWorld();
+  decal.updateWorldMatrix(true, false);
+  const v = decal.localToWorld(decal.position.clone().set(0, 0, 0)).project(camera);
+  return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height, inView: Math.abs(v.x) < 1 && Math.abs(v.y) < 1 };
+});
+
+test('a tap on the STEP UP decal steps up to the front game', async ({ page }) => {
+  const errors = await open(page);
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(1200);   // the turn settles
+  const p = await decalPoint(page);
+  expect(p.inView).toBe(true);
+  // The decal itself, not a cabinet in front of it.
+  expect(await page.evaluate(({ x, y }) => window.__arcade.pickAt(x, y), p)).toBeNull();
+  if (test.info().project.name === 'desktop') {
+    await page.mouse.move(p.x, p.y);
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.getElementById('scene')).cursor)).toBe('pointer');
+    await page.mouse.click(p.x, p.y);
+  } else {
+    await page.touchscreen.tap(p.x, p.y);
+  }
+  await expect(page.locator('html')).toHaveClass(/\bshot-close\b/);
+  expect(await page.evaluate(() => window.__arcade.state.index)).toBe(1);
+  await expect(page.locator('#announce')).toHaveText('Mini Golf. Play is next.');
+  expect(errors).toEqual([]);
+});
+
+// README: "Enter or Space steps up and then plays", also with focus on Play
+// or on a game in the list.
+for (const target of ['info-play', 'game-link']) {
+  test(`Space on a focused ${target} plays in the close shot`, async ({ page }) => {
+    const errors = await open(page);
+    const games = trapGames(page);
+    await stepUpAndSettle(page);
+    if (target === 'info-play') await page.locator('#info-play').focus();
+    else await page.locator('#games .game-link').nth(2).focus();
+    await expect.poll(() => page.evaluate(() => window.__arcade.state.index)).toBe(target === 'info-play' ? 0 : 2);
+    const want = new URL(`games/${await slugOf(page, target === 'info-play' ? 0 : 2)}/`, page.url()).href;
+    await page.keyboard.press(' ');
+    await page.waitForURL(want, { timeout: 5000 });
+    expect(games.urls).toEqual([want]);
+    expect(errors).toEqual([]);
+  });
+}
+
+// Between a press of START and the navigation nothing else goes through:
+// keys, the hidden buttons and taps all wait.
+test('input is blocked while a game is launching', async ({ page }) => {
+  const errors = await open(page);
+  await stepUpAndSettle(page);
+  await page.evaluate(() => { window.__arcade.debug.noLaunch = true; document.activeElement?.blur(); });
+  await page.keyboard.press('Enter');
+  expect(await page.evaluate(() => window.__arcade.lastAction)).toBe('play');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Escape');
+  await activate(page, '#back');
+  await activate(page, '#next');
+  const box = await page.locator('#scene').boundingBox();
+  await page.mouse.click(box.x + 4, box.y + 4);   // off the cabinet: would go back
+  expect(await page.evaluate(() => window.__arcade.state)).toMatchObject({ index: 0, shot: 'close' });
+  await expect.poll(() => page.evaluate(() => window.__arcade.launched)).toMatch(/games\/fcm5-brick-build\/$/);
+  // Coming back to the page (the browser's Back) lets input through again.
+  await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+  await page.keyboard.press('Escape');
+  expect(await isClose(page)).toBe(false);
+  expect(errors).toEqual([]);
 });

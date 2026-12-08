@@ -45,8 +45,8 @@ test('ring radius keeps 12 cabinets apart', () => {
 });
 
 test('attract mode: cover then how-to, offset per cabinet', () => {
-  const { cover, howto, period, phase } = S.ATTRACT;
-  assert.equal(period, cover + howto);
+  const { cover, howto, phase } = S.ATTRACT;
+  const period = cover + howto;
   assert.equal(S.attractAt(0, 1).page, 'cover');
   assert.equal(S.attractAt(0, cover + 1).page, 'howto');
   assert.equal(S.attractAt(0, period + 1).page, 'cover');
@@ -57,7 +57,8 @@ test('attract mode: cover then how-to, offset per cabinet', () => {
 });
 
 test('attract mode: a short roll centred on each switch, none under reduced motion', () => {
-  const { cover, period, roll } = S.ATTRACT;
+  const { cover, howto, roll } = S.ATTRACT;
+  const period = cover + howto;
   assert.ok(roll <= 0.3);
   assert.equal(S.attractAt(0, 2).roll, 0);
   // Half way through the roll at the switch itself, rising before and after.
@@ -93,4 +94,33 @@ test('attract mode: two how-to pages in turn, with a roll between them', () => {
   assert.ok(Math.abs(n - (howto - 1)) < 1e-9);
   assert.ok(Math.abs(S.nextAttractSwitch(cover + howto + 1, 1, [2]) - (howto - 1)) < 1e-9);
   assert.ok(Math.abs(S.nextAttractSwitch(cover + howto + 1, 1, [1]) - (cover - 1)) < 1e-9);
+});
+
+// Stepped up, the front CRT holds each HOW TO PLAY page about 9 s (the cover
+// still about 6 s); retiming to and from it keeps the page on screen.
+test('attract mode: close-shot timing holds how-to pages longer, without a jump', () => {
+  const { cover, howto, closeHowto } = S.ATTRACT;
+  assert.ok(closeHowto >= 8 && closeHowto <= 10);
+  assert.ok(cover >= 5 && cover <= 7);
+  const ring = { howto, offset: 0 };
+  const close = S.retimeAttract(0, 0, 2, ring, closeHowto);
+  const at = (t, clock) => S.attractAt(0, t, { pages: 2, clock, reducedMotion: true });
+  // From the start of the cycle: cover 6 s, then each page 9 s.
+  assert.equal(at(cover - 0.1, close).page, 'cover');
+  assert.deepEqual([at(cover + 0.1, close).sub, at(cover + closeHowto - 0.1, close).sub], [0, 0]);
+  assert.equal(at(cover + closeHowto + 0.1, close).sub, 1);
+  assert.equal(at(cover + 2 * closeHowto - 0.1, close).page, 'howto');
+  assert.equal(at(cover + 2 * closeHowto + 0.1, close).page, 'cover');
+  // The next switch follows the close clock.
+  assert.ok(Math.abs(S.nextAttractSwitch(cover + 1, 1, [2], [close]) - (closeHowto - 1)) < 1e-9);
+  // Retime part-way through a page: same page, same share of the way through.
+  for (const t of [2, cover + 1, cover + howto + 2.5, 40.3]) {
+    const r = at(t, ring), c = S.retimeAttract(0, t, 2, ring, closeHowto);
+    assert.deepEqual(at(t, c), r, `t=${t}`);
+    const back = S.retimeAttract(0, t, 2, c, howto);
+    assert.deepEqual(at(t, back), r, `back t=${t}`);
+  }
+  // Half way through a 5 s page becomes half way through a 9 s one.
+  const c = S.retimeAttract(0, cover + 2.5, 1, ring, closeHowto);
+  assert.ok(Math.abs(S.nextAttractSwitch(cover + 2.5, 1, [1], [c]) - closeHowto / 2) < 1e-9);
 });

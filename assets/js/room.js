@@ -296,9 +296,11 @@ function dust(rnd, lampPos, footZ) {
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  // Each speck drifts on its own: a slow sway and float, its own phase.
+  geo.setAttribute('aPhase', new THREE.BufferAttribute(Float32Array.from({ length: DUST.count }, () => rnd()), 1));
   const pts = new THREE.Points(geo, new THREE.ShaderMaterial({
-    uniforms: { uColor: { value: new THREE.Color(DUST.colour) }, uScale: { value: 800 } },
-    vertexShader: 'uniform float uScale; varying float vA; void main(){ vec4 mv = modelViewMatrix * vec4(position,1.0); float d = -mv.z; gl_PointSize = max(1.0, 0.012 * uScale / d); vA = smoothstep(1.6, 3.2, d); gl_Position = projectionMatrix * mv; }',
+    uniforms: { uColor: { value: new THREE.Color(DUST.colour) }, uScale: { value: 800 }, uTime: { value: 0 } },
+    vertexShader: 'uniform float uScale; uniform float uTime; attribute float aPhase; varying float vA; void main(){ float p = aPhase * 6.2832; vec3 q = position + vec3(sin(uTime * 0.33 + p) * 0.06, sin(uTime * 0.21 + p * 1.7) * 0.09, cos(uTime * 0.27 + p * 2.3) * 0.06); vec4 mv = modelViewMatrix * vec4(q,1.0); float d = -mv.z; gl_PointSize = max(1.0, 0.012 * uScale / d); vA = smoothstep(1.6, 3.2, d); gl_Position = projectionMatrix * mv; }',
     fragmentShader: 'uniform vec3 uColor; varying float vA; void main(){ float r = length(gl_PointCoord - 0.5) * 2.0; float a = (1.0 - smoothstep(0.3, 1.0, r)) * vA * 0.6; gl_FragColor = vec4(uColor * a, 1.0); }',
     transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
   }));
@@ -484,7 +486,7 @@ export function buildRoom({ scene, renderer, radius, floor, cabinets = [], color
       s.position.y = base.y + Math.sin(t * 0.07 + phase) * 0.15;
     }
     ground.material.uniforms.uTime.value = t;
-    if (motes) motes.rotation.y = t * 0.03;
+    if (motes) { motes.rotation.y = t * 0.05; motes.material.uniforms.uTime.value = t; }
   }
   drift(0);
 

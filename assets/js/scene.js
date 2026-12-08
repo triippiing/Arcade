@@ -12,6 +12,9 @@ const LAMP_Y = 3.35;          // lamp mouth height
 const LAMP_FORWARD = 0.7;     // lamp sits this far in front of the front cabinet
 const FOV = 36;
 const TURN = { omega: 8.6, zeta: 0.72 };   // ring spring: ~0.7 s, ~4% overshoot
+// On a portrait (phone) screen the frame is narrow, so the same spin sweeps
+// cabinets across it faster: a softer spring, ~0.9 s, same overshoot.
+const TURN_PORTRAIT = { omega: 6.6, zeta: 0.72 };
 const CAMERA_MS = 800;
 const CLOSE_TILT = 0.06;      // radians: the close shot looks this far down, near level, at player eye height
 const CLOSE_MARGIN = 0.025;   // metres kept clear round the cabinet's top and sides in the close shot
@@ -42,8 +45,7 @@ const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const lerp = (a, b, t) => a + (b - a) * t;
 
 // Closed-form damped spring towards 0: offset x0 and velocity v0 at t = 0.
-function spring(x0, v0, t) {
-  const { omega: w, zeta: z } = TURN;
+function spring(x0, v0, t, { omega: w, zeta: z } = TURN) {
   const wd = w * Math.sqrt(1 - z * z), e = Math.exp(-z * w * t);
   const c = Math.cos(wd * t), s = Math.sin(wd * t);
   return {
@@ -474,7 +476,7 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
   // --- Animation state -----------------------------------------------------
 
   const view = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
-  const turnAnim = { target: 0, x0: 0, v0: 0, t0: 0, angle: 0, vel: 0 };
+  const turnAnim = { target: 0, x0: 0, v0: 0, t0: 0, angle: 0, vel: 0, turn: TURN };
   const camAnim = { shot: 'ring', from: null, t0: -Infinity, blend: 0, blendFrom: 0 };
 
   // Poses depend only on the shot and the canvas's aspect, so the cache is
@@ -512,7 +514,8 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
     if (reducedMotion) {
       Object.assign(turnAnim, { target: goal, x0: 0, v0: 0, t0: now, angle: goal, vel: 0 });
     } else {
-      Object.assign(turnAnim, { target: goal, x0: turnAnim.angle - goal, v0: turnAnim.vel, t0: now });
+      const turn = camera.aspect < 1 ? TURN_PORTRAIT : TURN;
+      Object.assign(turnAnim, { target: goal, x0: turnAnim.angle - goal, v0: turnAnim.vel, t0: now, turn });
     }
     if (shot !== camAnim.shot || reducedMotion) {
       camAnim.shot = shot;
@@ -590,7 +593,7 @@ export async function createArcadeScene(canvas, games, { reducedMotion = false, 
   function update(now) {
     // Ring.
     if (!reducedMotion) {
-      const s = spring(turnAnim.x0, turnAnim.v0, (now - turnAnim.t0) / 1000);
+      const s = spring(turnAnim.x0, turnAnim.v0, (now - turnAnim.t0) / 1000, turnAnim.turn);
       turnAnim.angle = turnAnim.target + s.x;
       turnAnim.vel = s.v;
       if (Math.abs(s.x) < 1e-5 && Math.abs(s.v) < 1e-4) { turnAnim.angle = turnAnim.target; turnAnim.vel = 0; }

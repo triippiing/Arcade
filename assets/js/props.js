@@ -526,11 +526,49 @@ export function buildPoster(kind, rand) {
 
 const MODELS = { pinball, rollLane, hoops, drinks, snacks, snackBar, upright };
 
+// Shape for the painted faces, which no live light reaches: a face turned to
+// the room's centre (the origin) lifts to SHADE.front, a side falls to
+// SHADE.side and a back to SHADE.back, a top catches the room's overhead
+// light at SHADE.top, and everything darkens toward the floor to SHADE.foot
+// over its lowest SHADE.rise metres (a cheap occlusion). Self-lit faces are
+// left alone.
+export const SHADE = { front: 1.3, side: 0.38, back: 0.2, top: 1.7, foot: 0.35, rise: 1.0 };
+
+function shapeShading(m) {
+  if (!m.isMeshStandardMaterial || m.userData.shaded) return;
+  m.userData.shaded = true;
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vShadeN;\nvarying vec3 vShadeP;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vec4 shadeP = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          shadeP = instanceMatrix * shadeP;
+        #endif
+        vShadeP = (modelMatrix * shadeP).xyz;
+        vShadeN = mat3(modelMatrix) * objectNormal;`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vShadeN;\nvarying vec3 vShadeP;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        {
+          vec3 n = normalize(vShadeN);
+          vec2 toC = -vShadeP.xz;
+          float face = dot(n.xz, toC / max(length(toC), 1e-3));
+          float side = face >= 0.0 ? mix(${SHADE.side.toFixed(3)}, ${SHADE.front.toFixed(3)}, face) : mix(${SHADE.side.toFixed(3)}, ${SHADE.back.toFixed(3)}, -face);
+          side = mix(side, ${SHADE.top.toFixed(3)}, max(n.y, 0.0));
+          float foot = mix(${SHADE.foot.toFixed(3)}, 1.0, smoothstep(0.0, ${SHADE.rise.toFixed(3)}, vShadeP.y));
+          diffuseColor.rgb *= side * foot;
+        }`);
+  };
+  m.customProgramCacheKey = () => 'prop-shade';
+}
+
 // One attraction, standing on y = 0 and fronting +z. args as in room-layout.js.
 export function buildProp(kind, args, rand) {
   const make = MODELS[kind];
   if (!make) throw new Error(`unknown prop ${kind}`);
   const g = make(args ?? {}, rand);
   g.name = `prop:${kind}`;
+  g.traverse((o) => { for (const m of [].concat(o.material || [])) shapeShading(m); });
   return g;
 }

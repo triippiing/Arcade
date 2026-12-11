@@ -102,6 +102,37 @@ export function bandSpill(colour, r, y, h, strength = 0.5) {
   return noHit(m);
 }
 
+// Dark at the foot of a wall, fading upward and out to both sides: the shade
+// a thing standing against the wall leaves there.
+const foot = () => gradient('foot', (g, n) => {
+  const up = g.createLinearGradient(0, n, 0, 0);
+  up.addColorStop(0, 'rgba(0,0,0,1)');
+  up.addColorStop(0.45, 'rgba(0,0,0,0.6)');
+  up.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = up;
+  g.fillRect(0, 0, n, n);
+  const side = g.createLinearGradient(0, 0, n, 0);
+  side.addColorStop(0, 'rgba(0,0,0,0)');
+  side.addColorStop(0.25, 'rgba(0,0,0,1)');
+  side.addColorStop(0.75, 'rgba(0,0,0,1)');
+  side.addColorStop(1, 'rgba(0,0,0,0)');
+  g.globalCompositeOperation = 'destination-in';
+  g.fillStyle = side;
+  g.fillRect(0, 0, n, n);
+});
+
+// A soft shade on a wall behind something standing there, w by h, darkest at
+// the foot; strength is its opacity there. Shaped and turned like wallSpill.
+export function wallShade(w, h, strength = 0.6, { bend = 0 } = {}) {
+  const m = wallSpill('#000000', w, h, 1, { bend });
+  m.material.dispose();
+  m.material = new THREE.MeshBasicMaterial({
+    map: foot(), color: '#000000', transparent: true, opacity: strength, depthWrite: false, side: THREE.DoubleSide,
+  });
+  m.name = 'wall-shade';
+  return m;
+}
+
 // A soft contact shadow under a foot w wide and d deep (it spreads a little
 // past them).
 export function contactShadow(w, d) {

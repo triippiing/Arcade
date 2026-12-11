@@ -15,7 +15,7 @@
 import * as THREE from 'three';
 import { CABINET } from './cabinet.js';
 import { crtLightFade, screenPower } from './carousel-state.js';
-import { bandSpill, contactShadow, floorGlow, wallSpill } from './glow.js';
+import { bandSpill, contactShadow, floorGlow, wallShade, wallSpill } from './glow.js';
 import { buildPoster, buildProp } from './props.js';
 import { QUIET, fogDensity, inQuietZone, roomLayout } from './room-layout.js';
 import { seeded } from './rng.js';
@@ -28,6 +28,12 @@ const NEON = ['#ff3fa4', '#2ee6ff', '#ffe23a', '#8b5cff', '#3dff8a'];
 const MAT = { w: 0.9, h: 0.45, y: 0.003 };   // STEP UP mat: dark rubber just under the decal
 const AIR_SEED = 1985;
 const PROP_SEED = 1981;        // each prop and poster draws from its own stream, PROP_SEED + its index
+// Grounding for the attractions round the wall: the contact shadow's opacity,
+// and the shade on the wall behind: its opacity at the foot, how much wider it
+// spreads per metre the prop stands off the wall, and its height as a share
+// of the prop's.
+const PROP_SHADE = { floor: 0.95, wall: 0.85, spread: 0.8, up: 1.2 };
+
 // Live CRT light (the spike's): just below and in front of the screen.
 const CRT_LIGHT = { intensity: 1.8, distance: 2.4, decay: 1.6, drop: 0.15, forward: 0.55 };
 const SCREEN_TINT = '#bcd4ff';  // a CRT's light is bluer than its picture
@@ -321,11 +327,15 @@ function clearOfQuiet(a0, a1, y0, y1) {
 
 // A soft spill on the wall (radius R) centred at angle, w wide, from y0 to
 // y1, clear of the quiet zone; null when the quiet zone leaves none of it.
-function spillOnWall(R, angle, colour, w, y0, y1, strength, name) {
-  const r = R - 0.05, half = w / 2 / r;
+// shade: a dark shade (wallShade) in place of the coloured spill, stood a
+// little further off the wall than the spills so it draws after them and
+// dims their glow too.
+function spillOnWall(R, angle, colour, w, y0, y1, strength, name, { shade = false } = {}) {
+  const r = R - (shade ? 0.08 : 0.05), half = w / 2 / r;
   const ys = clearOfQuiet(angle - half, angle + half, y0, y1);
   if (!ys) return null;
-  const spill = wallSpill(colour, w, ys[1] - ys[0], strength, { bend: r });
+  const spill = shade ? wallShade(w, ys[1] - ys[0], strength, { bend: r })
+    : wallSpill(colour, w, ys[1] - ys[0], strength, { bend: r });
   const sy = (ys[0] + ys[1]) / 2;
   spill.position.set(r * Math.sin(angle), sy, r * Math.cos(angle));
   spill.lookAt(0, sy, 0);
@@ -422,8 +432,22 @@ export function buildRoom({ scene, renderer, radius, floor, cabinets = [], color
   // The other attractions and the posters, each from its own seeded stream.
   let seed = PROP_SEED;
   for (const { kind, angle, dist, args } of layout.props) {
-    const prop = place(buildProp(kind, args, seeded(seed++)), angle, dist);
+    const built = buildProp(kind, args, seeded(seed++));
+    // Its footprint and height, before it is placed, painted light aside.
+    built.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    built.traverse((c) => { if (c.isMesh && !/^floor-glow/.test(c.name)) box.expandByObject(c); });
+    const size = box.getSize(new THREE.Vector3());
+    // Grounding: a contact shadow under it and its shade on the wall behind.
+    const shadow = contactShadow(size.x * 0.9, size.z * 0.9);
+    shadow.position.set((box.min.x + box.max.x) / 2, 0.005, (box.min.z + box.max.z) / 2);
+    shadow.material.opacity = PROP_SHADE.floor;
+    built.add(shadow);
+    const prop = place(built, angle, dist);
     group.add(prop);
+    const shade = spillOnWall(R, angle, null, size.x + PROP_SHADE.spread * (R - dist), 0, size.y * PROP_SHADE.up,
+      PROP_SHADE.wall, `wall-shade-${kind}`, { shade: true });
+    if (shade) group.add(shade);
     // A tall one's light on the wall behind it.
     const s = prop.userData.spill;
     const spill = s && spillOnWall(R, angle, s.colour, s.w, s.y0, s.y1, s.strength, `wall-spill-${kind}`);
